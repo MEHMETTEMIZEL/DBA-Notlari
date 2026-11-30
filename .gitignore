@@ -1,0 +1,22 @@
+# Şirkete özel her şey repo dışında kalır
+config.local*
+*.local
+*.env
+.env*
+secrets/
+output/
+reports/
+*.log
+readiness_*.txt
+*.csv
+*.dump
+*.sql.gz
+*.bak
+
+# Editör / OS
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store
