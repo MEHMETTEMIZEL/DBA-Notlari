@@ -7,6 +7,8 @@
 - **Tek dosya:** Her script tek başına çalışır; GitHub'dan kopyalayıp sunucuya yapıştırmanız yeterli.
 
 > Güvenlik ilkeleri için: [SECURITY.md](SECURITY.md)
+>
+> **`.py` dosyalarını açamıyorsanız:** tüm scriptlerin birebir `.txt` kopyaları [txt/](txt/) klasöründe.
 
 ## İçerik
 
@@ -73,6 +75,7 @@ python3 mysql_slowlog_report.py /var/lib/mysql/*-slow.log --since "2026-11-30 08
 python3 tests/run_tests.py           # veritabanı gerektirmeyen duman testleri
 python3 tools/build_dashboards.py    # dashboard JSON'larını yeniden üret
 python3 tools/sync_common.py         # scriptler arası ortak kodu senkronize et
+python3 tools/export_txt.py          # txt/ klasöründeki kopyaları güncelle
 ```
 
 ## Bir panel "No data" gösteriyorsa

@@ -208,6 +208,13 @@ def main():
         rc, msg = run_cli("mysql/logs/mysql_slowlog_report.py", [os.path.join(FIX, "mysql-slow-sample.log"), "-o", out])
         check("CLI HTML üretimi", rc == 0 and "<svg" in open(out, encoding="utf-8").read())
 
+    print("\n[.txt kopyaları]")
+    exp = load("tools/export_txt.py")
+    for rel in exp.SCRIPTS:
+        dst = exp.txt_path(rel)
+        same = os.path.exists(dst) and open(dst, "rb").read() == open(os.path.join(ROOT, rel), "rb").read()
+        check("%s güncel (yoksa: python3 tools/export_txt.py)" % os.path.basename(dst), same)
+
     print("\n" + ("TÜM TESTLER GEÇTİ" if not FAILED else "%d TEST BAŞARISIZ: %s" % (len(FAILED), ", ".join(FAILED))))
     sys.exit(1 if FAILED else 0)
 
