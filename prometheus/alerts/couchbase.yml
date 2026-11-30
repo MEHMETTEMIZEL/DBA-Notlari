@@ -1,0 +1,104 @@
+# Couchbase 7.6 alert kuralları (yerleşik /metrics endpoint) - dba-toolkit
+# Eşikler grafana/dashboards/couchbase-overview.json ile uyumludur.
+# Doğrulama: promtool check rules couchbase.yml
+# NOT: CouchbaseScrapeDown kuralındaki job adını kendi Prometheus konfiginize göre düzenleyin.
+groups:
+  - name: couchbase
+    rules:
+      - alert: CouchbaseScrapeDown
+        expr: up{job=~"(?i).*couchbase.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Couchbase node metrik vermiyor: {{ $labels.instance }}"
+          description: "Node kapalı, ağ sorunu veya Prometheus kullanıcısının yetkisi kaldırılmış olabilir."
+
+      - alert: CouchbaseTempOOM
+        expr: increase(kv_ep_tmp_oom_errors[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Couchbase Temp OOM: bucket {{ $labels.bucket }} ({{ $labels.instance }})"
+          description: "Bucket quota doldu; istemciler TMPFAIL alıyor. Quota artırma, node ekleme veya ejection politikası değerlendirilmeli."
+
+      - alert: CouchbaseBucketMemoryHigh
+        expr: 100 * kv_mem_used_bytes / kv_ep_max_size > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Bucket {{ $labels.bucket }} bellek kullanımı %{{ $value | printf \"%.0f\" }} ({{ $labels.instance }})"
+          description: "High water mark aşılıyor; yoğun ejection ve ardından Temp OOM gelebilir."
+
+      - alert: CouchbaseResidentRatioLow
+        expr: kv_vb_perc_mem_resident_ratio{state="active"} < 20
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Bucket {{ $labels.bucket }} active resident ratio %{{ $value | printf \"%.0f\" }} ({{ $labels.instance }})"
+          description: "Aktif verinin çoğu bellekte değil; okumalar diske gidiyor ve gecikme artıyor. (Metrik adı ortamınızda farklıysa Explore'da 'resident' arayın.)"
+
+      - alert: CouchbaseDiskWriteQueueHigh
+        expr: sum by (bucket) (kv_ep_queue_size) + sum by (bucket) (kv_ep_flusher_todo) > 1000000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Bucket {{ $labels.bucket }} disk yazma kuyruğu {{ $value | humanize }}"
+          description: "Disk I/O yetişemiyor. Node failover olursa kuyruktaki veri replikadan karşılanmalı; disk performansını kontrol edin."
+
+      - alert: CouchbaseXDCRBacklog
+        expr: sum(xdcr_changes_left_total) > 100000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "XDCR'da {{ $value | humanize }} bekleyen değişiklik"
+          description: "Hedef kümeye replikasyon geride kalıyor veya durmuş. XDCR ekranında hata ve paused durumunu kontrol edin."
+
+      - alert: CouchbaseRebalanceTooLong
+        expr: max(cm_rebalance_in_progress) == 1
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Couchbase rebalance 6 saattir sürüyor"
+          description: "Rebalance takılmış olabilir. Web konsolunda ilerlemeyi ve ns_server loglarını kontrol edin."
+
+      - alert: CouchbaseNodeCPUHigh
+        expr: sys_cpu_utilization_rate > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Couchbase node CPU %{{ $value | printf \"%.0f\" }}: {{ $labels.instance }}"
+          description: "CPU doygun. Hangi servisin (kv, index, n1ql) yük oluşturduğunu dashboard'dan kontrol edin."
+
+      - alert: CouchbaseNodeLowMemory
+        expr: 100 * sys_mem_actual_free / sys_mem_total < 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Couchbase node'da boş RAM %{{ $value | printf \"%.0f\" }}: {{ $labels.instance }}"
+          description: "Servis quota'ları toplamı RAM'in %80'ini aşmamalı. cb_config_advisor.py quota dağılımını kontrol eder."
+
+      - alert: CouchbaseIndexMemoryHigh
+        expr: 100 * index_memory_used_total / index_memory_quota > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Index servisi bellek kullanımı %{{ $value | printf \"%.0f\" }}: {{ $labels.instance }}"
+          description: "Index quota'sı dolmak üzere. Memory-optimized index'ler quota dolunca mutasyon almayı durdurur."
+
+      - alert: CouchbaseSlowQueries
+        expr: sum(rate(n1ql_requests_1000ms[5m])) > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Saniyede {{ $value | printf \"%.1f\" }} N1QL sorgusu 1 saniyeden uzun sürüyor"
+          description: "system:completed_requests ile yavaş sorguları ve kullandıkları index'leri inceleyin."

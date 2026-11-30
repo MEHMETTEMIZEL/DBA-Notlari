@@ -8,6 +8,12 @@ output/
 reports/
 *.log
 readiness_*.txt
+# Üretilen raporlar (sorgu, kullanıcı ve host bilgisi içerir)
+*.html
+facts*.json
+
+# Testler için uydurma örnek loglar (gerçek veri içermez)
+!tests/fixtures/*.log
 *.csv
 *.dump
 *.sql.gz

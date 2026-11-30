@@ -1,0 +1,122 @@
+# PostgreSQL alert kuralları (postgres_exporter) - dba-toolkit
+# Eşikler grafana/dashboards/postgresql-overview.json ile uyumludur.
+# Doğrulama: promtool check rules postgresql.yml
+groups:
+  - name: postgresql
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL erişilemiyor: {{ $labels.instance }}"
+          description: "Exporter PostgreSQL'e 1 dakikadır bağlanamıyor. Servis durumu, log ve pg_hba.conf'u kontrol edin."
+
+      - alert: PostgresRestarted
+        expr: time() - pg_postmaster_start_time_seconds < 300
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL yeniden başladı: {{ $labels.instance }}"
+          description: "Planlı değilse pg_log_report.py ile 'Kritik Olaylar' bölümüne bakın (OOM kill, crash recovery)."
+
+      - alert: PostgresConnectionsHigh
+        expr: 100 * sum by (instance) (pg_stat_database_numbackends) / max by (instance) (pg_settings_max_connections) > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL bağlantı kullanımı %{{ $value | printf \"%.0f\" }}: {{ $labels.instance }}"
+          description: "max_connections dolmak üzere; 'too many clients' hatası başlayabilir. PgBouncer / uygulama pool'larını kontrol edin."
+
+      - alert: PostgresLongRunningTransaction
+        expr: max by (instance, datname) (pg_stat_activity_max_tx_duration) > 1800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.datname }} veritabanında {{ $value | humanizeDuration }} açık transaction: {{ $labels.instance }}"
+          description: "Uzun transaction vacuum'u engeller ve bloat üretir. pg_stat_activity'de xact_start'a göre sıralayın; 'idle in transaction' oturumlara dikkat."
+
+      - alert: PostgresReplicationLag
+        expr: (pg_replication_lag_seconds > 300) and on (instance) (pg_replication_is_replica == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL replika gecikmesi {{ $value | humanizeDuration }}: {{ $labels.instance }}"
+          description: "Replika geride. Not: primary'de yazma yoksa bu metrik yanıltıcı şekilde artar; WAL lsn farkıyla birlikte değerlendirin."
+
+      - alert: PostgresInactiveReplicationSlot
+        expr: pg_replication_slot_slot_is_active == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pasif replication slot: {{ $labels.slot_name }} ({{ $labels.instance }})"
+          description: "Pasif slot WAL dosyalarının silinmesini engeller ve diski doldurabilir. Slot sahibine danışıp gerekirse pg_drop_replication_slot() ile kaldırın."
+
+      - alert: PostgresDeadlocks
+        expr: increase(pg_stat_database_deadlocks[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.datname }} veritabanında deadlock: {{ $labels.instance }}"
+          description: "Son 10 dakikada {{ $value | printf \"%.0f\" }} deadlock. Logda 'deadlock detected' satırlarındaki DETAIL kısmı çakışan sorguları gösterir."
+
+      - alert: PostgresHighRollbackRatio
+        expr: |
+          sum by (instance, datname) (rate(pg_stat_database_xact_rollback[10m]))
+            / clamp_min(sum by (instance, datname) (rate(pg_stat_database_xact_commit[10m]) + rate(pg_stat_database_xact_rollback[10m])), 0.01)
+            > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.datname }} veritabanında rollback oranı {{ $value | humanizePercentage }}: {{ $labels.instance }}"
+          description: "Transaction'ların %10'undan fazlası rollback oluyor; uygulama tarafında hata dalgası olabilir."
+
+      - alert: PostgresCacheHitRatioLow
+        expr: |
+          100 * sum by (instance) (rate(pg_stat_database_blks_hit[10m]))
+            / clamp_min(sum by (instance) (rate(pg_stat_database_blks_hit[10m]) + rate(pg_stat_database_blks_read[10m])), 1)
+            < 95
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL cache hit oranı %{{ $value | printf \"%.1f\" }}: {{ $labels.instance }}"
+          description: "Okumaların önemli kısmı diskten geliyor. shared_buffers ve büyük tarama yapan sorgular incelenmeli."
+
+      - alert: PostgresTableBloatSuspected
+        expr: |
+          (pg_stat_user_tables_n_dead_tup > 1000000)
+          and (pg_stat_user_tables_n_dead_tup / clamp_min(pg_stat_user_tables_n_live_tup + pg_stat_user_tables_n_dead_tup, 1) > 0.2)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.datname }}.{{ $labels.schemaname }}.{{ $labels.relname }} tablosunda {{ $value | humanize }} dead tuple"
+          description: "Autovacuum yetişemiyor. Tablo bazında autovacuum_vacuum_scale_factor düşürmeyi ve uzun transaction'ları kontrol edin."
+
+      - alert: PostgresTempFilesHigh
+        expr: sum by (instance, datname) (rate(pg_stat_database_temp_bytes[10m])) > 52428800
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.datname }} saniyede {{ $value | humanize1024 }}B temp dosya yazıyor: {{ $labels.instance }}"
+          description: "Sort/hash işlemleri work_mem'e sığmıyor. pg_log_report.py 'Temp Dosya Üreten Sorgular' bölümü sorumlu sorguları gösterir."
+
+      - alert: PostgresCheckpointsMostlyRequested
+        expr: |
+          sum by (instance) (rate(pg_stat_bgwriter_checkpoints_req_total[1h]))
+            / clamp_min(sum by (instance) (rate(pg_stat_bgwriter_checkpoints_req_total[1h]) + rate(pg_stat_bgwriter_checkpoints_timed_total[1h])), 0.0001)
+            > 0.5
+        for: 2h
+        labels:
+          severity: info
+        annotations:
+          summary: "Checkpoint'lerin çoğu WAL dolduğu için tetikleniyor: {{ $labels.instance }}"
+          description: "max_wal_size yazma yüküne göre küçük. pg_config_advisor.py öneri değerini hesaplar."

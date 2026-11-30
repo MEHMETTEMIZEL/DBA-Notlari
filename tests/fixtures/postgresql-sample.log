@@ -1,0 +1,35 @@
+2026-11-30 08:00:01.123 +03 [1201] LOG:  database system is ready to accept connections
+2026-11-30 08:05:10.001 +03 [1301] app@shop LOG:  connection authorized: user=app database=shop
+2026-11-30 08:05:12.500 +03 [1301] app@shop LOG:  duration: 2534.120 ms  statement: SELECT * FROM orders WHERE customer_id = 42 AND status = 'open'
+2026-11-30 08:06:12.500 +03 [1302] app@shop LOG:  duration: 3100.000 ms  statement: SELECT * FROM orders WHERE customer_id = 77 AND status = 'closed'
+2026-11-30 08:07:00.000 +03 [1303] report@dwh LOG:  duration: 65000.500 ms  execute <unnamed>: SELECT region, sum(amount)
+	FROM sales
+	WHERE sale_date > $1
+	GROUP BY region
+2026-11-30 08:07:00.001 +03 [1303] report@dwh DETAIL:  parameters: $1 = '2026-01-01'
+2026-11-30 09:10:00.000 +03 [1304] app@shop ERROR:  duplicate key value violates unique constraint "orders_pkey"
+2026-11-30 09:10:00.000 +03 [1304] app@shop DETAIL:  Key (id)=(1001) already exists.
+2026-11-30 09:10:00.000 +03 [1304] app@shop STATEMENT:  INSERT INTO orders (id, customer_id) VALUES (1001, 5)
+2026-11-30 09:11:00.000 +03 [1305] app@shop ERROR:  duplicate key value violates unique constraint "orders_pkey"
+2026-11-30 09:12:00.000 +03 [1306] app@shop LOG:  process 1306 still waiting for ShareLock on transaction 5521 after 1000.123 ms
+2026-11-30 09:12:01.000 +03 [1306] app@shop ERROR:  deadlock detected
+2026-11-30 09:12:01.000 +03 [1306] app@shop DETAIL:  Process 1306 waits for ShareLock on transaction 5521; blocked by process 1307.
+	Process 1307 waits for ShareLock on transaction 5520; blocked by process 1306.
+2026-11-30 09:12:01.000 +03 [1306] app@shop STATEMENT:  UPDATE stock SET qty = qty - 1 WHERE item_id = 9
+2026-11-30 10:00:00.000 +03 [1100] LOG:  checkpoint starting: time
+2026-11-30 10:02:30.000 +03 [1100] LOG:  checkpoint complete: wrote 12000 buffers (9.2%); 0 WAL file(s) added, 0 removed, 3 recycled; write=149.8 s, sync=0.1 s, total=150.1 s; sync files=40, longest=0.01 s, average=0.001 s; distance=200000 kB, estimate=220000 kB
+2026-11-30 10:20:00.000 +03 [1100] LOG:  checkpoint starting: wal
+2026-11-30 10:21:00.000 +03 [1100] LOG:  checkpoint complete: wrote 50000 buffers (38.1%); 0 WAL file(s) added, 0 removed, 10 recycled; write=58.0 s, sync=1.5 s, total=60.0 s; sync files=90, longest=0.5 s, average=0.02 s; distance=900000 kB, estimate=900000 kB
+2026-11-30 10:30:00.000 +03 [1400] LOG:  automatic vacuum of table "shop.public.orders": index scans: 1
+	pages: 0 removed, 12000 remain, 0 skipped due to pins, 0 skipped frozen
+	tuples: 50000 removed, 900000 remain, 0 are dead but not yet removable
+	system usage: CPU: user: 3.10 s, system: 0.50 s, elapsed: 42.70 s
+2026-11-30 10:40:00.000 +03 [1308] report@dwh LOG:  temporary file: path "base/pgsql_tmp/pgsql_tmp1308.0", size 524288000
+2026-11-30 10:40:00.000 +03 [1308] report@dwh STATEMENT:  SELECT * FROM sales ORDER BY amount DESC
+2026-11-30 11:00:00.000 +03 [1309] hacker@shop FATAL:  password authentication failed for user "hacker"
+2026-11-30 11:00:01.000 +03 [1310] [unknown]@[unknown] FATAL:  no pg_hba.conf entry for host "10.9.9.9", user "root", database "postgres", no encryption
+2026-11-30 12:00:00.000 +03 [1201] LOG:  server process (PID 1311) was terminated by signal 9: Killed
+2026-11-30 12:00:00.001 +03 [1201] LOG:  terminating any other active server processes
+2026-11-30 12:00:05.000 +03 [1201] LOG:  database system was interrupted; last known up at 2026-11-30 11:59:00 +03
+2026-11-30 12:00:09.000 +03 [1201] LOG:  database system is ready to accept connections
+2026-11-30 12:30:00.000 +03 [1312] app@shop ERROR:  could not extend file "base/16384/16400": No space left on device

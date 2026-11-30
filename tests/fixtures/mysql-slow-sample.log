@@ -1,0 +1,27 @@
+/usr/sbin/mysqld, Version: 8.0.36 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /var/lib/mysql/mysql.sock
+Time                 Id Command    Argument
+# Time: 2026-11-30T08:00:01.123456Z
+# User@Host: app[app] @ app01 [10.0.0.5]  Id:    11
+# Query_time: 3.500000  Lock_time: 0.000100 Rows_sent: 10  Rows_examined: 2500000
+use shop;
+SET timestamp=1796025601;
+SELECT * FROM orders WHERE note LIKE '%iade%' LIMIT 10;
+# Time: 2026-11-30T08:05:01.000000Z
+# User@Host: app[app] @ app01 [10.0.0.5]  Id:    12
+# Query_time: 4.100000  Lock_time: 0.000100 Rows_sent: 10  Rows_examined: 2600000
+SET timestamp=1796025901;
+SELECT * FROM orders WHERE note LIKE '%kargo%' LIMIT 10;
+# Time: 2026-11-30T09:00:00.000000Z
+# User@Host: batch[batch] @  [10.0.0.9]  Id:    13
+# Query_time: 12.000000  Lock_time: 9.500000 Rows_sent: 0  Rows_examined: 1
+SET timestamp=1796029200;
+UPDATE stock SET qty = qty - 1 WHERE item_id = 7;
+# Time: 2026-11-30T10:00:00.000000Z
+# User@Host: report[report] @ bi01 [10.0.0.20]  Id:    14
+# Query_time: 1.200000  Lock_time: 0.000000 Rows_sent: 3  Rows_examined: 300
+use dwh;
+SET timestamp=1796032800;
+SELECT region, SUM(amount) FROM sales
+ WHERE sale_date > '2026-01-01'
+ GROUP BY region;

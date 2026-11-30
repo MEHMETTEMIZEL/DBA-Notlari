@@ -1,0 +1,115 @@
+# MySQL alert kuralları (mysqld_exporter) - dba-toolkit
+# Eşikler grafana/dashboards/mysql-overview.json ile uyumludur.
+# Doğrulama: promtool check rules mysql.yml
+groups:
+  - name: mysql
+    rules:
+      - alert: MySQLDown
+        expr: mysql_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MySQL erişilemiyor: {{ $labels.instance }}"
+          description: "Exporter MySQL'e 1 dakikadır bağlanamıyor. Servis durumu, error log ve exporter kullanıcısının yetkisini kontrol edin."
+
+      - alert: MySQLRestarted
+        expr: mysql_global_status_uptime < 300
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL yeniden başladı: {{ $labels.instance }}"
+          description: "Uptime {{ $value | humanizeDuration }}. Planlı değilse error log'da çökme/OOM nedenini arayın."
+
+      - alert: MySQLConnectionsHigh
+        expr: 100 * mysql_global_status_threads_connected / mysql_global_variables_max_connections > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL bağlantı kullanımı %{{ $value | printf \"%.0f\" }}: {{ $labels.instance }}"
+          description: "max_connections dolmak üzere; 'Too many connections' hatası başlayabilir. Uygulama connection pool'larını kontrol edin."
+
+      - alert: MySQLThreadsRunningHigh
+        expr: mysql_global_status_threads_running > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL'de {{ $value }} eş zamanlı sorgu: {{ $labels.instance }}"
+          description: "Sorgu yığılması var. SHOW PROCESSLIST / sys.session ile uzun süren ve kilit bekleyen sorgulara bakın."
+
+      - alert: MySQLReplicationLagWarning
+        expr: (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL replika gecikmesi {{ $value | humanizeDuration }}: {{ $labels.instance }}"
+          description: "Replika primary'nin gerisinde. Büyük transaction, tek thread'li apply veya replika kaynak yetersizliği olabilir."
+
+      - alert: MySQLReplicationLagCritical
+        expr: (mysql_slave_status_seconds_behind_master or mysql_slave_status_seconds_behind_source) > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MySQL replika gecikmesi {{ $value | humanizeDuration }}: {{ $labels.instance }}"
+          description: "Replika 5 dakikadan fazla geride. Bu replikadan okuyan uygulamalar eski veri görüyor; failover'da veri kaybı riski."
+
+      - alert: MySQLReplicationIOThreadStopped
+        expr: (mysql_slave_status_slave_io_running or mysql_slave_status_replica_io_running) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MySQL replikasyon IO thread durdu: {{ $labels.instance }}"
+          description: "Primary'den binlog alınamıyor. SHOW REPLICA STATUS -> Last_IO_Error alanına bakın (ağ, şifre, binlog purge)."
+
+      - alert: MySQLReplicationSQLThreadStopped
+        expr: (mysql_slave_status_slave_sql_running or mysql_slave_status_replica_sql_running) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MySQL replikasyon SQL thread durdu: {{ $labels.instance }}"
+          description: "Alınan değişiklikler uygulanmıyor. SHOW REPLICA STATUS -> Last_SQL_Error alanına bakın (duplicate key, eksik satır)."
+
+      - alert: MySQLSlowQueriesHigh
+        expr: rate(mysql_global_status_slow_queries[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Saniyede {{ $value | printf \"%.1f\" }} yavaş sorgu: {{ $labels.instance }}"
+          description: "Yavaş sorgu sayısı yükseldi. mysql_slowlog_report.py ile en pahalı sorgu kalıplarını çıkarın."
+
+      - alert: MySQLBufferPoolHitRatioLow
+        expr: |
+          100 * (1 - rate(mysql_global_status_innodb_buffer_pool_reads[10m])
+                   / rate(mysql_global_status_innodb_buffer_pool_read_requests[10m])) < 95
+          and rate(mysql_global_status_innodb_buffer_pool_read_requests[10m]) > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "InnoDB buffer pool hit oranı %{{ $value | printf \"%.1f\" }}: {{ $labels.instance }}"
+          description: "Okumaların önemli kısmı diske gidiyor. Buffer pool boyutu ve büyük tarama yapan sorgular incelenmeli."
+
+      - alert: MySQLRowLockWaitsHigh
+        expr: rate(mysql_global_status_innodb_row_lock_waits[5m]) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Saniyede {{ $value | printf \"%.0f\" }} satır kilidi beklemesi: {{ $labels.instance }}"
+          description: "Kilit çekişmesi var. performance_schema.data_lock_waits / sys.innodb_lock_waits ile bloklayan transaction'ı bulun."
+
+      - alert: MySQLAbortedConnectsHigh
+        expr: rate(mysql_global_status_aborted_connects[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Saniyede {{ $value | printf \"%.1f\" }} başarısız bağlantı denemesi: {{ $labels.instance }}"
+          description: "Yanlış şifre, yetki hatası veya kaba kuvvet denemesi olabilir. Error log'daki 'Access denied' kayıtlarına bakın."

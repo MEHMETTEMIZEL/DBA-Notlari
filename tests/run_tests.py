@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""dba-toolkit duman testleri (veritabanı gerektirmez).
+
+Danışmanları sahte "facts" verisiyle, log raporlarını tests/fixtures altındaki
+örnek loglarla çalıştırır; beklenen bulguların üretildiğini doğrular.
+
+Kullanım:  python3 tests/run_tests.py
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+FIX = os.path.join(ROOT, "tests", "fixtures")
+GB = 1024 ** 3
+FAILED = []
+
+
+def load(rel):
+    spec = importlib.util.spec_from_file_location(os.path.basename(rel)[:-3], os.path.join(ROOT, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check(name, cond):
+    print(("  OK   " if cond else "  FAIL ") + name)
+    if not cond:
+        FAILED.append(name)
+
+
+def sev_of(fs, param):
+    return [i["sev"] for i in fs.items if i["param"].startswith(param)]
+
+
+def run_cli(rel, args):
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    p = subprocess.run([sys.executable, os.path.join(ROOT, rel)] + args, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+    return p.returncode, p.stdout + p.stderr
+
+
+def pg_setting(setting, unit="", context="sighup"):
+    return {"setting": str(setting), "unit": unit, "source": "configuration file", "context": context, "vartype": ""}
+
+
+def pg_facts():
+    s = {
+        "server_version_num": pg_setting(150008), "server_version": pg_setting("15.8"),
+        "shared_buffers": pg_setting(16384, "8kB", "postmaster"),          # 128MB
+        "effective_cache_size": pg_setting(524288, "8kB"),                  # 4GB
+        "work_mem": pg_setting(262144, "kB", "user"),                       # 256MB
+        "maintenance_work_mem": pg_setting(65536, "kB", "user"),            # 64MB
+        "max_connections": pg_setting(1000, "", "postmaster"),
+        "random_page_cost": pg_setting(4), "effective_io_concurrency": pg_setting(1),
+        "max_wal_size": pg_setting(1024, "MB"), "checkpoint_completion_target": pg_setting(0.9),
+        "wal_compression": pg_setting("off"), "fsync": pg_setting("on"), "full_page_writes": pg_setting("on"),
+        "synchronous_commit": pg_setting("on"), "data_checksums": pg_setting("off", "", "internal"),
+        "autovacuum": pg_setting("on"), "autovacuum_max_workers": pg_setting(3, "", "postmaster"),
+        "autovacuum_vacuum_cost_limit": pg_setting(-1), "vacuum_cost_limit": pg_setting(200),
+        "autovacuum_vacuum_scale_factor": pg_setting(0.2), "max_slot_wal_keep_size": pg_setting(-1, "MB"),
+        "hot_standby_feedback": pg_setting("off"), "shared_preload_libraries": pg_setting("", "", "postmaster"),
+        "log_min_duration_statement": pg_setting(-1, "ms"), "log_lock_waits": pg_setting("off"),
+        "log_checkpoints": pg_setting("on"), "track_io_timing": pg_setting("off"),
+        "log_autovacuum_min_duration": pg_setting(600000, "ms"), "log_temp_files": pg_setting(-1, "kB"),
+        "log_line_prefix": pg_setting("%m [%p] "), "temp_file_limit": pg_setting(-1, "kB"),
+        "password_encryption": pg_setting("md5"), "ssl": pg_setting("off"), "jit": pg_setting("on"),
+        "idle_in_transaction_session_timeout": pg_setting(0, "ms"), "huge_pages": pg_setting("try", "", "postmaster"),
+        "max_parallel_workers_per_gather": pg_setting(2),
+    }
+    return {"engine": "postgresql", "collected_at": "2026-11-30T10:00:00", "settings": s,
+            "runtime": {"is_replica": False, "connections": 120, "slots": 2, "inactive_slots": 1,
+                        "total_db_bytes": 500 * GB, "version": "15.8", "extensions": [],
+                        "checkpoints_timed": 100, "checkpoints_req": 400},
+            "os": {"platform": "linux", "cpus": 16, "mem_total": 64 * GB, "swappiness": "60",
+                   "overcommit_memory": "0", "thp_enabled": "always", "disk_guess": "ssd"}}
+
+
+def mysql_facts():
+    v = {"version": "8.0.36", "innodb_buffer_pool_size": str(2 * GB), "innodb_buffer_pool_instances": "1",
+         "max_connections": "5000", "sort_buffer_size": str(32 * 1024 ** 2), "join_buffer_size": "262144",
+         "read_buffer_size": "131072", "read_rnd_buffer_size": "262144", "thread_stack": "1048576",
+         "binlog_cache_size": "32768", "key_buffer_size": "8388608", "innodb_log_buffer_size": "16777216",
+         "tmp_table_size": "16777216", "max_heap_table_size": "33554432", "innodb_flush_method": "fsync",
+         "innodb_io_capacity": "200", "innodb_redo_log_capacity": str(100 * 1024 ** 2),
+         "innodb_file_per_table": "ON", "innodb_flush_log_at_trx_commit": "2", "log_bin": "ON",
+         "sync_binlog": "0", "innodb_doublewrite": "ON", "thread_cache_size": "9", "skip_name_resolve": "OFF",
+         "table_open_cache": "4000", "binlog_format": "MIXED", "gtid_mode": "OFF",
+         "binlog_expire_logs_seconds": "0", "expire_logs_days": "0", "slow_query_log": "OFF",
+         "long_query_time": "10.000000", "performance_schema": "ON", "innodb_print_all_deadlocks": "OFF",
+         "local_infile": "ON", "require_secure_transport": "OFF",
+         "authentication_policy": "mysql_native_password,,", "character_set_server": "latin1",
+         "read_only": "OFF", "super_read_only": "OFF", "replica_parallel_workers": "1", "relay_log_recovery": "OFF"}
+    st = {"Uptime": "864000", "Max_used_connections": "120", "Innodb_buffer_pool_read_requests": "100000000",
+          "Innodb_buffer_pool_reads": "5000000", "Created_tmp_tables": "100000", "Created_tmp_disk_tables": "60000",
+          "Innodb_os_log_written": str(864000 * 2 * 1024 ** 2), "Innodb_log_waits": "15",
+          "Innodb_row_lock_time_avg": "900", "Connections": "500000", "Threads_created": "80000",
+          "Aborted_connects": "100", "Open_tables": "4000", "Opened_tables": "9000000"}
+    return {"engine": "mysql", "collected_at": "2026-11-30T10:00:00", "variables": v, "status": st,
+            "engines": [{"engine": "MyISAM", "tables": 12}, {"engine": "InnoDB", "tables": 300}],
+            "is_replica": True,
+            "os": {"platform": "linux", "cpus": 8, "mem_total": 32 * GB, "swappiness": "30",
+                   "thp_enabled": "madvise", "disk_guess": "ssd"}}
+
+
+def cb_facts():
+    node = lambda h, svc, st="healthy": {"hostname": h, "status": st, "clusterMembership": "active",
+                                         "services": svc, "memoryTotal": 32 * GB, "memoryFree": 2 * GB,
+                                         "version": "7.6.11-1234-enterprise",
+                                         "systemStats": {"swap_total": 4 * GB, "swap_used": 512 * 1024 ** 2,
+                                                         "cpu_utilization_rate": 40}}
+    return {"engine": "couchbase", "collected_at": "2026-11-30T10:00:00", "errors": {}, "os": {},
+            "pool": {"clusterName": "test", "balanced": False, "memoryQuota": 26000, "indexMemoryQuota": 4000,
+                     "nodes": [node("n1:8091", ["kv", "index", "n1ql"]), node("n2:8091", ["kv", "index", "n1ql"]),
+                               node("n3:8091", ["kv"], "unhealthy")]},
+            "buckets": [{"name": "sessions", "bucketType": "membase", "replicaNumber": 0, "compressionMode": "off",
+                         "storageBackend": "couchstore", "basicStats": {"quotaPercentUsed": 97, "diskUsed": 1000}},
+                        {"name": "orders", "bucketType": "membase", "replicaNumber": 1, "compressionMode": "passive",
+                         "storageBackend": "magma", "basicStats": {"quotaPercentUsed": 50}}],
+            "autofailover": {"enabled": False, "timeout": 120, "maxCount": 1, "count": 0},
+            "autocompaction": {"autoCompactionSettings": {"databaseFragmentationThreshold": {"percentage": "undefined"}}},
+            "indexes": {"storageMode": "plasma", "numReplica": 0},
+            "server_groups": {"groups": [{"name": "Group 1", "nodes": [1, 2, 3]}]},
+            "alerts": {"enabled": False},
+            "tasks": [{"type": "xdcr", "status": "paused", "source": "orders", "target": "/remoteClusters/x/buckets/orders"}],
+            "security": {"tlsMinVersion": "tlsv1", "disableUIOverHttp": False}}
+
+
+def test_advisor(rel, facts, expect, title):
+    print("\n[%s]" % title)
+    mod = load(rel)
+    fs, meta = mod.analyze(facts)
+    for param, sev in expect:
+        check("%s -> %s" % (param, sev), sev in sev_of(fs, param))
+    check("skor 0-100 arası (%d)" % fs.score(), 0 <= fs.score() <= 100)
+    with tempfile.TemporaryDirectory() as d:
+        fp = os.path.join(d, "facts.json")
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump(facts, f)
+        for fmt in ("text", "md", "html", "json"):
+            out = os.path.join(d, "r." + fmt)
+            rc, msg = run_cli(rel, ["--facts", fp, "--format", fmt, "-o", out])
+            check("CLI --format %s" % fmt, rc == 0 and os.path.getsize(out) > 500)
+        rc, msg = run_cli(rel, ["--facts", fp])
+        check("CLI ekran çıktısı", rc == 0 and "SKOR" in msg)
+
+
+def main():
+    test_advisor("postgresql/advisor/pg_config_advisor.py", pg_facts(), [
+        ("shared_buffers", "UYARI"), ("work_mem", "KRİTİK"), ("random_page_cost", "UYARI"),
+        ("max_connections", "UYARI"), ("max_wal_size", "UYARI"), ("max_slot_wal_keep_size", "UYARI"),
+        ("pasif replication slot", "UYARI"), ("password_encryption", "UYARI"),
+        ("shared_preload_libraries", "ÖNERİ"), ("transparent_hugepage", "UYARI"), ("jit", "ÖNERİ"),
+        ("fsync", "OK")], "PostgreSQL danışmanı")
+    test_advisor("mysql/advisor/mysql_config_advisor.py", mysql_facts(), [
+        ("innodb_buffer_pool_size", "UYARI"), ("sort_buffer_size", "UYARI"), ("innodb_redo_log_capacity", "UYARI"),
+        ("innodb_flush_log_at_trx_commit", "UYARI"), ("sync_binlog", "UYARI"), ("binlog_format", "UYARI"),
+        ("binlog_expire_logs_seconds", "UYARI"), ("local_infile", "UYARI"), ("read_only", "UYARI"),
+        ("MyISAM tablolar", "ÖNERİ"), ("innodb_io_capacity", "ÖNERİ"), ("thread_cache_size", "ÖNERİ"),
+        ("replica_parallel_workers", "ÖNERİ"), ("buffer pool hit oranı", "UYARI")], "MySQL danışmanı")
+    test_advisor("couchbase/advisor/cb_config_advisor.py", cb_facts(), [
+        ("node durumu: n3", "KRİTİK"), ("sessions: replica", "KRİTİK"), ("sessions: quota", "KRİTİK"),
+        ("auto-failover", "KRİTİK"), ("balanced", "UYARI"), ("swap kullanımı", "UYARI"),
+        ("servis quota toplamı: n1", "KRİTİK"), ("XDCR", "UYARI"), ("tlsMinVersion", "UYARI"),
+        ("Data + Index/Query", "ÖNERİ"), ("server group", "ÖNERİ"), ("sessions: compression", "ÖNERİ")],
+        "Couchbase danışmanı")
+
+    print("\n[PostgreSQL log raporu]")
+    mod = load("postgresql/logs/pg_log_report.py")
+    A = mod.analyze(mod.iter_entries([os.path.join(FIX, "postgresql-sample.log")]))
+    check("yavaş sorgu kalıbı = 2 (literal'ler normalleşti)", len(A["slow"]) == 2)
+    check("yavaş sorgu adedi = 3", sum(s["n"] for s in A["slow"].values()) == 3)
+    check("çok satırlı sorgu birleşti", any("GROUP BY region" in fp for fp in A["slow"]))
+    check("duplicate key hatası 2 kez gruplandı",
+          any(v["n"] == 2 and "duplicate key" in k[1] for k, v in A["errors"].items()))
+    check("deadlock = 1", len(A["deadlocks"]) == 1)
+    check("kilit bekleme ShareLock", A["locks"]["ShareLock"][0] == 1)
+    check("checkpoint 2 adet, sebep wal", len(A["ckpt"]) == 2 and A["ckpt_reason"]["wal"] == 1)
+    check("autovacuum süresi 42.7 sn", abs(A["autovac"][("shop.public.orders", "vacuum")][1] - 42.7) < 0.01)
+    check("temp file 500MB", sum(v[1] for v in A["temp"].values()) == 524288000)
+    check("auth hatası 2 (şifre + pg_hba)", sum(A["authfail"].values()) == 2)
+    labels = [e[1] for e in A["events"]]
+    check("OOM kill olayı", any("SIGKILL" in l for l in labels))
+    check("disk dolu olayı", any("Disk dolu" in l for l in labels))
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "pg.html")
+        rc, msg = run_cli("postgresql/logs/pg_log_report.py", [os.path.join(FIX, "postgresql-sample.log"), "-o", out])
+        check("CLI HTML üretimi", rc == 0 and "<svg" in open(out, encoding="utf-8").read())
+
+    print("\n[MySQL slow log raporu]")
+    mod = load("mysql/logs/mysql_slowlog_report.py")
+    A = mod.analyze(mod.iter_queries([os.path.join(FIX, "mysql-slow-sample.log")]))
+    check("4 sorgu okundu", A["n"] == 4)
+    check("3 kalıp (LIKE sorguları birleşti)", len(A["groups"]) == 3)
+    g = [g for fp, g in A["groups"].items() if "LIKE" in fp][0]
+    check("LIKE kalıbı 2 adet, toplam 7.6 sn", g["n"] == 2 and abs(g["qt"] - 7.6) < 0.001)
+    tags = [t for _, t in mod.hints(g["sample"], g)]
+    check("index adayı ipucu", any("Index adayı" in t for t in tags))
+    check("baştaki % LIKE ipucu", any("LIKE" in t for t in tags))
+    lock = [g for fp, g in A["groups"].items() if fp.startswith("UPDATE")][0]
+    check("kilit beklemesi ipucu", any("kilit" in t for _, t in mod.hints(lock["sample"], lock)))
+    check("veritabanı use ile atandı", A["dbs"]["dwh"] == 1 and A["dbs"]["shop"] == 3)
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "my.html")
+        rc, msg = run_cli("mysql/logs/mysql_slowlog_report.py", [os.path.join(FIX, "mysql-slow-sample.log"), "-o", out])
+        check("CLI HTML üretimi", rc == 0 and "<svg" in open(out, encoding="utf-8").read())
+
+    print("\n" + ("TÜM TESTLER GEÇTİ" if not FAILED else "%d TEST BAŞARISIZ: %s" % (len(FAILED), ", ".join(FAILED))))
+    sys.exit(1 if FAILED else 0)
+
+
+if __name__ == "__main__":
+    main()
