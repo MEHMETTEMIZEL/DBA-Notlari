@@ -60,7 +60,19 @@ _RE_SQL = [
 
 # Canlı renk paleti (grafikler, etiketler, KPI kartları)
 PAL = {"dred": "#b91c1c", "red": "#ef4444", "org": "#f97316", "amb": "#f59e0b", "yel": "#eab308",
-       "grn": "#10b981", "cyn": "#06b6d4", "blu": "#3b82f6", "ind": "#6366f1", "pur": "#8b5cf6", "pnk": "#ec4899"}
+       "grn": "#10b981", "teal": "#14b8a6", "cyn": "#06b6d4", "sky": "#0ea5e9", "blu": "#3b82f6", "slate": "#64748b"}
+# Halka grafiklerde kategoriler için (kırmızı/yeşil anlam taşıdığından kullanılmaz)
+CATEGORY = ["#3b82f6", "#14b8a6", "#f59e0b", "#0ea5e9", "#84cc16", "#06b6d4", "#64748b", "#eab308"]
+
+
+def status(problem):
+    """Sorun varsa kırmızı, yoksa yeşil kart rengi."""
+    return "red" if problem else "grn"
+
+
+def share_color(pct):
+    """Toplamdaki pay büyüdükçe yeşil -> turuncu -> kırmızı."""
+    return PAL["red"] if pct >= 25 else PAL["org"] if pct >= 10 else PAL["grn"]
 _uid = [0]
 
 
@@ -269,7 +281,7 @@ def code(s, limit=600):
 
 
 def kpi(label, value, level="blu"):
-    """level: red / org / grn / blu / pur (renkli üst çizgi ve sayı)."""
+    """level: red (sorun) / grn (sorun yok) / org (dikkat) / blu (bilgi)."""
     level = level or "blu"
     return "<div class='kpi k-%s'><span>%s</span><b>%s</b></div>" % (level, esc(label), esc(value))
 
@@ -295,19 +307,20 @@ def page(title, subtitle, sections):
     return """<!doctype html><html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>
 :root{--bg:#f4f6fb;--panel:#fff;--fg:#101828;--mut:#667085;--line:#e4e7ec;--grid:#eef0f4;--thead:#f8f9fc;--zebra:#fafbfd;--hover:#eef4ff;
---red:#ef4444;--org:#f97316;--amb:#f59e0b;--grn:#10b981;--blu:#3b82f6;--ind:#6366f1;--pur:#8b5cf6;--pnk:#ec4899;--cyn:#06b6d4;
+--red:#ef4444;--org:#f97316;--amb:#f59e0b;--grn:#10b981;--blu:#3b82f6;--teal:#0d9488;--cyn:#06b6d4;
 --shadow:0 1px 2px rgba(16,24,40,.06),0 4px 16px rgba(16,24,40,.06)}
 @media (prefers-color-scheme:dark){:root{--bg:#0b1020;--panel:#121a2e;--fg:#eef2ff;--mut:#98a2b3;--line:#24304a;--grid:#1c2640;
 --thead:#16203a;--zebra:#141d33;--hover:#1d2a4a;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 20px rgba(0,0,0,.35)}}
 *{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:14px/1.55 "Segoe UI",system-ui,-apple-system,Arial,sans-serif;margin:0}
-header{background:linear-gradient(120deg,#4338ca 0%%,#7c3aed 45%%,#db2777 100%%);color:#fff;padding:28px 28px 24px}
+header{background:linear-gradient(120deg,#0f766e 0%%,#0369a1 55%%,#1e3a8a 100%%);color:#fff;padding:28px 28px 24px;
+box-shadow:inset 0 -1px 0 rgba(255,255,255,.15)}
 header h1{font-size:24px;margin:0;letter-spacing:.2px}header p{margin:6px 0 0;opacity:.9;font-size:13px}
 nav{position:sticky;top:0;z-index:5;background:var(--panel);box-shadow:var(--shadow);padding:10px 24px;overflow-x:auto;white-space:nowrap}
 nav a{display:inline-block;color:var(--mut);text-decoration:none;margin-right:6px;font-size:13px;padding:4px 10px;border-radius:999px}
-nav a:hover{background:var(--hover);color:var(--ind)}
+nav a:hover{background:var(--hover);color:var(--teal)}
 main{max-width:1400px;margin:0 auto;padding:8px 20px 24px}
 section{background:var(--panel);border-radius:14px;box-shadow:var(--shadow);padding:6px 20px 18px;margin:18px 0}
-h2{font-size:17px;margin:14px 0 12px;padding-left:12px;border-left:4px solid var(--ind)}
+h2{font-size:17px;margin:14px 0 12px;padding-left:12px;border-left:4px solid var(--teal)}
 h3{font-size:14px;margin:4px 0 8px;color:var(--mut);font-weight:600}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:6px}
 .kpi{position:relative;border-radius:12px;padding:12px 16px 14px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
@@ -315,7 +328,7 @@ h3{font-size:14px;margin:4px 0 8px;color:var(--mut);font-weight:600}
 .kpi:after{content:"";position:absolute;inset:0;background:var(--c);opacity:.07;pointer-events:none}
 .kpi span{display:block;color:var(--mut);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
 .kpi b{font-size:28px;color:var(--c);line-height:1.2}
-.k-red{--c:var(--red)}.k-org{--c:var(--org)}.k-grn{--c:var(--grn)}.k-blu{--c:var(--blu)}.k-pur{--c:var(--pur)}
+.k-red{--c:var(--red)}.k-org{--c:var(--org)}.k-grn{--c:var(--grn)}.k-blu{--c:var(--blu)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
 .card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel)}
 .chart{width:100%%;height:auto;display:block}.chart .grid{stroke:var(--grid);stroke-dasharray:4 4}.chart .base{stroke:var(--line);stroke-width:1.5}
@@ -331,13 +344,13 @@ table{border-collapse:collapse;width:100%%;font-size:13px}th,td{padding:8px 10px
 th{background:var(--thead);color:var(--mut);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap}
 tbody tr:nth-child(even){background:var(--zebra)}tbody tr:hover{background:var(--hover)}tbody tr:last-child td{border-bottom:0}
 code.sql{font:12px/1.5 Consolas,Menlo,monospace;white-space:pre-wrap;word-break:break-word;display:block;max-width:900px;
-background:var(--thead);border-left:3px solid var(--ind);border-radius:6px;padding:6px 8px}
+background:var(--thead);border-left:3px solid var(--teal);border-radius:6px;padding:6px 8px}
 details summary{cursor:pointer;font-size:12px;margin-top:4px}
 .db{position:relative;min-width:110px;height:20px;background:var(--grid);border-radius:999px;overflow:hidden}
 .db i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;opacity:.9}
 .db span{position:relative;font-size:11px;font-weight:700;padding-left:8px;line-height:20px;color:var(--fg)}
 .mut{color:var(--mut)}.tag{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:600;color:#fff;margin:1px 4px 1px 0;white-space:nowrap}
-.t-red{background:var(--red)}.t-org{background:var(--org)}.t-blu{background:var(--blu)}.t-pur{background:var(--pur)}.t-grn{background:var(--grn)}
+.t-red{background:var(--red)}.t-org{background:var(--org)}.t-blu{background:var(--blu)}.t-grn{background:var(--grn)}
 .note{border-radius:10px;padding:10px 14px;margin:8px 0;background:linear-gradient(90deg,rgba(249,115,22,.14),transparent);border-left:4px solid var(--org)}
 footer{color:var(--mut);font-size:12px;text-align:center;padding:8px 24px 32px}
 @media (max-width:640px){header{padding:20px 16px}main{padding:4px 10px}section{padding:4px 12px 14px}.grid2{grid-template-columns:1fr}}
@@ -380,7 +393,7 @@ CRITICAL = [
     (re.compile(r"database system was interrupted|database system was not properly shut down"), "Düzgün kapanmamış, recovery yapıldı", "red"),
     (re.compile(r"sorry, too many clients already|remaining connection slots are reserved"), "Bağlantı limiti doldu", "org"),
     (re.compile(r"replication slot .* (?:invalidat|exceeds)"), "Replication slot geçersiz kaldı", "org"),
-    (re.compile(r"canceling statement due to conflict with recovery"), "Replika çakışması ile sorgu iptali", "pur"),
+    (re.compile(r"canceling statement due to conflict with recovery"), "Replika çakışması ile sorgu iptali", "org"),
 ]
 
 
@@ -594,13 +607,13 @@ def build_html(A, files, top):
     slow_n = sum(s["n"] for s in A["slow"].values())
     auth_n = sum(A["authfail"].values())
     kpis = "".join([
-        kpi("Kritik olay", crit, "red" if crit else "grn"),
-        kpi("PANIC / FATAL", "%d / %d" % (lv["PANIC"], lv["FATAL"]), "red" if lv["PANIC"] or lv["FATAL"] else "grn"),
-        kpi("ERROR", lv["ERROR"], "org" if lv["ERROR"] else "grn"),
-        kpi("Yavaş sorgu", slow_n, "blu"),
-        kpi("Deadlock", len(A["deadlocks"]), "red" if A["deadlocks"] else "grn"),
-        kpi("Kilit bekleme", sum(l[0] for l in A["locks"].values()), "pur"),
-        kpi("Başarısız giriş", auth_n, "org" if auth_n else "grn"),
+        kpi("Kritik olay", crit, status(crit)),
+        kpi("PANIC / FATAL", "%d / %d" % (lv["PANIC"], lv["FATAL"]), status(lv["PANIC"] or lv["FATAL"])),
+        kpi("ERROR", lv["ERROR"], status(lv["ERROR"])),
+        kpi("Yavaş sorgu", slow_n, status(slow_n)),
+        kpi("Deadlock", len(A["deadlocks"]), status(A["deadlocks"])),
+        kpi("Kilit bekleme", sum(l[0] for l in A["locks"].values()), status(A["locks"])),
+        kpi("Başarısız giriş", auth_n, status(auth_n)),
         kpi("Checkpoint", len(A["ckpt"]), "blu"),
     ])
     per = "Günlük" if daily else "Saatlik"
@@ -609,17 +622,16 @@ def build_html(A, files, top):
                                ("ERROR", PAL["org"], agg(A["hourly"]["ERROR"])),
                                ("WARNING", PAL["yel"], agg(A["hourly"]["WARNING"]))])
     chart2 = svg_lines(keys, [("Yavaş sorgu", PAL["blu"], agg(A["hourly"]["slow"])),
-                              ("Kilit bekleme", PAL["pur"], agg(A["hourly"]["lock"])),
-                              ("Yeni bağlantı", PAL["cyn"], agg(A["hourly"]["conn"]))])
+                              ("Kilit bekleme", PAL["red"], agg(A["hourly"]["lock"])),
+                              ("Yeni bağlantı", PAL["teal"], agg(A["hourly"]["conn"]))])
     lvl_colors = {"PANIC": PAL["dred"], "FATAL": PAL["red"], "ERROR": PAL["org"], "WARNING": PAL["yel"],
-                  "LOG": PAL["blu"], "NOTICE": PAL["cyn"], "INFO": PAL["grn"]}
-    donut = svg_donut([(k, lvl_colors.get(k, PAL["pur"]), v) for k, v in lv.most_common()], "log olayı")
+                  "LOG": PAL["blu"], "NOTICE": PAL["cyn"], "INFO": PAL["teal"]}
+    donut = svg_donut([(k, lvl_colors.get(k, PAL["slate"]), v) for k, v in lv.most_common()], "log olayı")
     slow_db = collections.Counter()
     for s in A["slow"].values():
         for d in (s["dbs"] or {"-"}):
             slow_db[d] += s["total"] / max(len(s["dbs"]), 1)
-    palette = [PAL[c] for c in ("ind", "pnk", "cyn", "amb", "grn", "pur", "org", "blu")]
-    donut2 = svg_donut([(d, palette[i % len(palette)], round(v / 1000.0, 1)) for i, (d, v) in enumerate(slow_db.most_common(8))],
+    donut2 = svg_donut([(d, CATEGORY[i % len(CATEGORY)],round(v / 1000.0, 1)) for i, (d, v) in enumerate(slow_db.most_common(8))],
                        "sn yavaş sorgu")
     sections = [("Özet", "<div class='kpis'>%s</div>" % kpis +
                  "<div class='grid2'>%s%s</div>" % (card("%s hata dağılımı" % per, chart),
@@ -634,7 +646,7 @@ def build_html(A, files, top):
     slow = sorted(A["slow"].items(), key=lambda kv: -kv[1]["total"])[:top]
     slow_total = sum(s["total"] for s in A["slow"].values()) or 1
     rows = [[str(i + 1), str(s["n"]), esc(fmt_ms(s["total"])),
-             databar(100 * s["total"] / slow_total, PAL["ind"]),
+             databar(100 * s["total"] / slow_total, share_color(100 * s["total"] / slow_total)),
              esc(fmt_ms(s["total"] / s["n"])), esc(fmt_ms(s["max"])),
              esc(", ".join(sorted(s["dbs"]))[:80] or "-"), code(fp)] for i, (fp, s) in enumerate(slow)]
     hint = "" if A["slow"] else "<p class='mut'>Yavaş sorgu satırı yok. log_min_duration_statement açık mı?</p>"
