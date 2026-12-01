@@ -34,7 +34,7 @@ CB_USERNAME=ro_admin python3 cb_config_advisor.py --url http://localhost:8091
 
 | Script | Rapor bölümleri |
 |---|---|
-| [pg_log_report.py](postgresql/logs/pg_log_report.py) | Kritik olaylar (OOM kill, crash recovery, disk dolu, wraparound), saatlik hata grafiği, yavaş sorgu kalıpları, hata kalıpları, kilit beklemeleri, deadlock'lar, checkpoint, autovacuum, temp dosya üreten sorgular, başarısız girişler |
+| [pg_log_report.py](postgresql/logs/pg_log_report.py) | **"Ne Yapmalı?" bölümü:** bulgulardan önceliklendirilmiş aksiyon listesi ve hazır komutlar. Kritik olaylar (OOM kill, crash recovery, disk dolu, wraparound), hata patlaması işaretli grafikler, yavaş sorgu ve hata kalıpları, **bloklayan/bekleyen sorgu çiftleri ve hot-row tespiti**, **vacuum'u engelleyen uzun transaction**, wraparound vacuum'ları, **rol bazlı work_mem önerisi**, **bağlantı sağlığı** (kısa oturumlar, kopmalar, timeout'lar), **kaba kuvvet girişimi tespiti** |
 | [mysql_slowlog_report.py](mysql/logs/mysql_slowlog_report.py) | En çok zaman harcayan sorgu kalıpları (p95, kilit, pay), index adayları (taranan/dönen satır oranı), otomatik ipuçları (`LIKE '%..'`, `SELECT *`, WHERE'siz UPDATE), saatlik yoğunluk, DB/kullanıcı/host dağılımı |
 
 ```bash

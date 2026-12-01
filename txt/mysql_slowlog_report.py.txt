@@ -157,9 +157,9 @@ def _legend(items):
         "<span class='lg'><i style='background:%s'></i>%s</span>" % (c, esc(l)) for l, c in items)
 
 
-def svg_stacked(keys, series, height=240, unit=""):
+def svg_stacked(keys, series, height=240, unit="", marks=None):
     """Gradyan dolgulu, yuvarlatılmış yığılmış sütun grafiği.
-    series: [(etiket, renk, {kova: değer})]"""
+    series: [(etiket, renk, {kova: değer})]; marks: üstüne ▲ konacak kovalar (anomali)"""
     if not keys or not any(any(s[2].values()) for s in series):
         return "<p class='mut'>Bu aralıkta veri yok.</p>"
     totals = [sum(s[2].get(k, 0) for s in series) for k in keys]
@@ -187,6 +187,9 @@ def svg_stacked(keys, series, height=240, unit=""):
             parts.append("<rect class='bar' x='%.2f' y='%.2f' width='%.2f' height='%.2f' rx='%.1f' fill='url(#%s)'>"
                          "<title>%s · %s: %s</title></rect>" % (
                              x, y, max(bw * 0.76, 1), h, rx, grad[label], esc(k), esc(label), esc(_short(v))))
+        if marks and k in marks:
+            parts.append("<text x='%.1f' y='%.1f' text-anchor='middle' class='mark'>▲<title>%s: anormal artış</title></text>" % (
+                x + bw * 0.38, max(y - 4, T + 2), esc(k)))
     return "%s<svg viewBox='0 0 %d %d' class='chart' role='img'><defs>%s</defs>%s</svg>" % (
         _legend([(l, c) for l, c, _ in series]), W, H, "".join(defs), "".join(parts))
 
@@ -275,6 +278,13 @@ def card(title, body):
     return "<div class='card'><h3>%s</h3>%s</div>" % (esc(title), body)
 
 
+def rec_card(sev, title, evidence, action):
+    """'Ne yapmalı?' öneri kartı. sev: KRİTİK / UYARI / ÖNERİ"""
+    cls = {"KRİTİK": "red", "UYARI": "org"}.get(sev, "blu")
+    return ("<div class='rec k-%s'><div><span class='tag t-%s'>%s</span><b>%s</b></div>"
+            "<p>%s</p><pre>%s</pre></div>") % (cls, cls, esc(sev), esc(title), esc(evidence), esc(action))
+
+
 def parse_cli_date(s):
     if not s:
         return None
@@ -336,6 +346,11 @@ details summary{cursor:pointer;font-size:12px;margin-top:4px}
 .db span{position:relative;font-size:11px;font-weight:700;padding-left:8px;line-height:20px;color:var(--fg)}
 .mut{color:var(--mut)}.tag{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:600;color:#fff;margin:1px 4px 1px 0;white-space:nowrap}
 .t-red{background:var(--red)}.t-org{background:var(--org)}.t-blu{background:var(--blu)}.t-grn{background:var(--grn)}
+.chart .mark{fill:var(--red);font-size:13px}
+.rec{border:1px solid var(--line);border-left:5px solid var(--c);border-radius:10px;padding:12px 16px;margin:10px 0;
+background:linear-gradient(90deg,color-mix(in srgb,var(--c) 7%%,transparent),transparent 60%%)}
+.rec b{font-size:15px}.rec p{margin:6px 0;color:var(--mut)}
+.rec pre{margin:6px 0 0;background:var(--thead);border-radius:6px;padding:8px 10px;font:12px/1.5 Consolas,Menlo,monospace;white-space:pre-wrap}
 .note{border-radius:10px;padding:10px 14px;margin:8px 0;background:linear-gradient(90deg,rgba(249,115,22,.14),transparent);border-left:4px solid var(--org)}
 footer{color:var(--mut);font-size:12px;text-align:center;padding:8px 24px 32px}
 @media (max-width:640px){header{padding:20px 16px}main{padding:4px 10px}section{padding:4px 12px 14px}.grid2{grid-template-columns:1fr}}

@@ -172,9 +172,9 @@ def _legend(items):
         "<span class='lg'><i style='background:%s'></i>%s</span>" % (c, esc(l)) for l, c in items)
 
 
-def svg_stacked(keys, series, height=240, unit=""):
+def svg_stacked(keys, series, height=240, unit="", marks=None):
     """Gradyan dolgulu, yuvarlatılmış yığılmış sütun grafiği.
-    series: [(etiket, renk, {kova: değer})]"""
+    series: [(etiket, renk, {kova: değer})]; marks: üstüne ▲ konacak kovalar (anomali)"""
     if not keys or not any(any(s[2].values()) for s in series):
         return "<p class='mut'>Bu aralıkta veri yok.</p>"
     totals = [sum(s[2].get(k, 0) for s in series) for k in keys]
@@ -202,6 +202,9 @@ def svg_stacked(keys, series, height=240, unit=""):
             parts.append("<rect class='bar' x='%.2f' y='%.2f' width='%.2f' height='%.2f' rx='%.1f' fill='url(#%s)'>"
                          "<title>%s · %s: %s</title></rect>" % (
                              x, y, max(bw * 0.76, 1), h, rx, grad[label], esc(k), esc(label), esc(_short(v))))
+        if marks and k in marks:
+            parts.append("<text x='%.1f' y='%.1f' text-anchor='middle' class='mark'>▲<title>%s: anormal artış</title></text>" % (
+                x + bw * 0.38, max(y - 4, T + 2), esc(k)))
     return "%s<svg viewBox='0 0 %d %d' class='chart' role='img'><defs>%s</defs>%s</svg>" % (
         _legend([(l, c) for l, c, _ in series]), W, H, "".join(defs), "".join(parts))
 
@@ -290,6 +293,13 @@ def card(title, body):
     return "<div class='card'><h3>%s</h3>%s</div>" % (esc(title), body)
 
 
+def rec_card(sev, title, evidence, action):
+    """'Ne yapmalı?' öneri kartı. sev: KRİTİK / UYARI / ÖNERİ"""
+    cls = {"KRİTİK": "red", "UYARI": "org"}.get(sev, "blu")
+    return ("<div class='rec k-%s'><div><span class='tag t-%s'>%s</span><b>%s</b></div>"
+            "<p>%s</p><pre>%s</pre></div>") % (cls, cls, esc(sev), esc(title), esc(evidence), esc(action))
+
+
 def parse_cli_date(s):
     if not s:
         return None
@@ -351,6 +361,11 @@ details summary{cursor:pointer;font-size:12px;margin-top:4px}
 .db span{position:relative;font-size:11px;font-weight:700;padding-left:8px;line-height:20px;color:var(--fg)}
 .mut{color:var(--mut)}.tag{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:600;color:#fff;margin:1px 4px 1px 0;white-space:nowrap}
 .t-red{background:var(--red)}.t-org{background:var(--org)}.t-blu{background:var(--blu)}.t-grn{background:var(--grn)}
+.chart .mark{fill:var(--red);font-size:13px}
+.rec{border:1px solid var(--line);border-left:5px solid var(--c);border-radius:10px;padding:12px 16px;margin:10px 0;
+background:linear-gradient(90deg,color-mix(in srgb,var(--c) 7%%,transparent),transparent 60%%)}
+.rec b{font-size:15px}.rec p{margin:6px 0;color:var(--mut)}
+.rec pre{margin:6px 0 0;background:var(--thead);border-radius:6px;padding:8px 10px;font:12px/1.5 Consolas,Menlo,monospace;white-space:pre-wrap}
 .note{border-radius:10px;padding:10px 14px;margin:8px 0;background:linear-gradient(90deg,rgba(249,115,22,.14),transparent);border-left:4px solid var(--org)}
 footer{color:var(--mut);font-size:12px;text-align:center;padding:8px 24px 32px}
 @media (max-width:640px){header{padding:20px 16px}main{padding:4px 10px}section{padding:4px 12px 14px}.grid2{grid-template-columns:1fr}}
@@ -372,8 +387,29 @@ RE_DUR = re.compile(r"^duration: ([\d.]+) ms\s+(?:statement|execute [^:]*|parse 
 RE_LOCKWAIT = re.compile(r"process \d+ still waiting for (\w+) on (.+?) after ([\d.]+) ms")
 RE_CKPT_START = re.compile(r"^checkpoint starting: (.*)$")
 RE_CKPT_DONE = re.compile(r"^checkpoint complete: wrote (\d+) buffers.*?total=([\d.]+) s", re.S)
-RE_AUTOVAC = re.compile(r"^automatic (vacuum|analyze) of table \"([^\"]+)\"")
+RE_AUTOVAC = re.compile(r"^automatic (aggressive )?(vacuum|analyze)( to prevent wraparound)? of table \"([^\"]+)\"")
 RE_ELAPSED = re.compile(r"elapsed: ([\d.]+) s")
+RE_TUPLES = re.compile(r"tuples: (\d+) removed, (\d+) remain, (\d+) are dead but not yet removable")
+RE_XIDAGE = re.compile(r"(?:which was|older by) (\d+) XIDs? old", re.I)
+RE_SKIPVAC = re.compile(r"^skipping (?:vacuum|analyze) of \"([^\"]+)\" --- lock not available")
+RE_HOLDER = re.compile(r"Process(?:es)? holding the lock: ([\d, ]+)\.")
+RE_PID = re.compile(r"\[(\d+)(?:-\d+)?\]")
+RE_CONN_RECV = re.compile(r"^connection received: host=(\S+)")
+RE_DISCONN = re.compile(r"^disconnection: session time: (\d+):(\d+):([\d.]+) user=(\S+) database=(\S+)")
+# Bağlantı sağlığı: sıra önemli (özelden genele)
+CONN_ISSUES = [
+    ("unexpected EOF on client connection with an open transaction", "Açık transaction varken istemci koptu"),
+    ("unexpected EOF on client connection", "İstemci bağlantıyı düzgün kapatmadı"),
+    ("could not receive data from client", "İstemci bağlantısı koptu (reset)"),
+    ("could not send data to client", "İstemciye veri gönderilemedi"),
+    ("idle-in-transaction timeout", "idle-in-transaction timeout ile sonlandırıldı"),
+    ("canceling statement due to statement timeout", "statement_timeout ile iptal"),
+    ("canceling statement due to lock timeout", "lock_timeout ile iptal"),
+    ("canceling statement due to user request", "Uygulama/kullanıcı iptali"),
+    ("terminating connection due to administrator command", "Yönetici tarafından sonlandırıldı"),
+    ("too many clients already", "Bağlantı limiti doldu"),
+    ("remaining connection slots are reserved", "Bağlantı limiti doldu"),
+]
 RE_TEMP = re.compile(r"^temporary file: path \"[^\"]+\", size (\d+)")
 RE_CONN = re.compile(r"^connection authorized: user=(\S+)(?: database=(\S+))?")
 RE_AUTHFAIL = re.compile(r"(?:password|Ident|peer|LDAP|RADIUS|GSSAPI|SSPI|certificate|SCRAM) authentication failed for user \"([^\"]+)\"")
@@ -394,21 +430,23 @@ CRITICAL = [
     (re.compile(r"sorry, too many clients already|remaining connection slots are reserved"), "Bağlantı limiti doldu", "org"),
     (re.compile(r"replication slot .* (?:invalidat|exceeds)"), "Replication slot geçersiz kaldı", "org"),
     (re.compile(r"canceling statement due to conflict with recovery"), "Replika çakışması ile sorgu iptali", "org"),
+    (re.compile(r"requested WAL segment .* has already been removed"), "Replikanın ihtiyaç duyduğu WAL silinmiş", "red"),
 ]
 
 
 class Entry(object):
-    __slots__ = ("ts", "level", "msg", "user", "db", "extra")
+    __slots__ = ("ts", "level", "msg", "user", "db", "extra", "pid")
 
-    def __init__(self, ts, level, msg, user=None, db=None):
-        self.ts, self.level, self.msg, self.user, self.db = ts, level, msg, user, db
+    def __init__(self, ts, level, msg, user=None, db=None, pid=None):
+        self.ts, self.level, self.msg, self.user, self.db, self.pid = ts, level, msg, user, db, pid
         self.extra = {}
 
 
 # Ucuz ön filtre: bu kelimelerden biri geçmiyorsa CRITICAL regex'leri hiç çalıştırılmaz.
 CRIT_WORDS = ("signal", "exit code", "terminating any", "space left", "out of memory", "could not",
               "wraparound", "vacuumed within", "shutdown request", "ready to accept", "was interrupted",
-              "not properly", "too many clients", "connection slots", "replication slot", "conflict with recovery")
+              "not properly", "too many clients", "connection slots", "replication slot", "conflict with recovery",
+              "already been removed")
 
 
 def is_critical_candidate(msg):
@@ -442,7 +480,8 @@ def iter_entries(paths):
                     except ValueError:
                         continue
                     e = Entry(parse_ts(j.get("timestamp", "")), j.get("error_severity", "LOG"),
-                              j.get("message", ""), j.get("user"), j.get("dbname"))
+                              j.get("message", ""), j.get("user"), j.get("dbname"),
+                              str(j["pid"]) if j.get("pid") else None)
                     for k, key in (("DETAIL", "detail"), ("HINT", "hint"), ("STATEMENT", "statement")):
                         if j.get(key):
                             e.extra[k] = j[key]
@@ -473,9 +512,11 @@ def iter_entries(paths):
                     continue
                 prefix = rest[:lm.start()]
                 ud = RE_USERDB.search(prefix)
+                pm = RE_PID.search(prefix)
                 if last:
                     yield last
-                last = Entry(ts, level, msg, ud.group(1) if ud else None, ud.group(2) if ud else None)
+                last = Entry(ts, level, msg, ud.group(1) if ud else None, ud.group(2) if ud else None,
+                             pm.group(1) if pm else None)
     if last:
         yield last
 
@@ -488,10 +529,20 @@ def analyze(entries, since=None, until=None):
         "levels": collections.Counter(), "first": None, "last": None, "lines": 0,
         "hourly": collections.defaultdict(collections.Counter),
         "slow": {}, "errors": {}, "locks": collections.defaultdict(lambda: [0, 0.0, 0.0]),
-        "deadlocks": [], "ckpt_reason": collections.Counter(), "ckpt": [],
-        "autovac": collections.defaultdict(lambda: [0, 0.0, 0]), "temp": {},
-        "conn": collections.Counter(), "authfail": collections.Counter(), "events": [],
+        "deadlocks": [], "ckpt_reason": collections.Counter(), "ckpt": [], "ckpt_freq": 0,
+        "vac": {}, "temp": {}, "temp_role": collections.defaultdict(list),
+        "conn": collections.Counter(), "authfail": collections.Counter(), "authfail_ev": [], "events": [],
+        "sessions": collections.defaultdict(lambda: [0, 0.0, 0]), "connissues": collections.Counter(),
+        "lockq": {}, "lock_kind": collections.Counter(),
     }
+    pid_host, pid_stmt = {}, {}
+
+    def remember(pid, fp):
+        if pid:
+            if len(pid_stmt) > 200000:
+                pid_stmt.clear()
+            pid_stmt[pid] = fp
+
     for e in entries:
         if since and e.ts < since or until and e.ts > until:
             continue
@@ -501,6 +552,7 @@ def analyze(entries, since=None, until=None):
         A["levels"][e.level] += 1
         hk = e.ts.replace(minute=0, second=0)
         msg = e.msg
+        who = "%s@%s" % (e.user or "?", e.db or "?")
 
         if e.level in ("ERROR", "FATAL", "PANIC", "WARNING"):
             A["hourly"][e.level][hk] += 1
@@ -509,11 +561,19 @@ def analyze(entries, since=None, until=None):
                 if rx.search(msg):
                     A["events"].append((e.ts, label, color, msg.split("\n")[0][:300]))
                     break
+        if e.level != "LOG" or msg.startswith(("could not", "unexpected EOF")):
+            for needle, label in CONN_ISSUES:
+                if needle in msg:
+                    A["connissues"][(label, who)] += 1
+                    break
+        if "STATEMENT" in e.extra:
+            remember(e.pid, e.extra["STATEMENT"])  # ham metin; sadece gerektiğinde normalleştirilir
 
         m = RE_DUR.match(msg)
         if m:
             ms, sql = float(m.group(1)), m.group(2)
             fp = fingerprint(sql)
+            remember(e.pid, sql)
             s = A["slow"].setdefault(fp, {"n": 0, "total": 0.0, "max": 0.0, "sample": sql, "users": set(), "dbs": set()})
             s["n"] += 1
             s["total"] += ms
@@ -533,24 +593,47 @@ def analyze(entries, since=None, until=None):
             er["n"] += 1
             er["last"] = e.ts
             if e.user:
-                er["users"]["%s@%s" % (e.user, e.db or "?")] += 1
+                er["users"][who] += 1
             if "deadlock detected" in msg:
                 A["deadlocks"].append((e.ts, e.extra.get("DETAIL", ""), e.extra.get("STATEMENT", "")))
             ma = RE_AUTHFAIL.search(msg)
             if ma:
-                A["authfail"][("şifre/kimlik hatası", ma.group(1), e.db or "?", "-")] += 1
+                host = pid_host.get(e.pid, "?")
+                A["authfail"][("şifre/kimlik hatası", ma.group(1), e.db or "?", host)] += 1
+                if len(A["authfail_ev"]) < 200000:
+                    A["authfail_ev"].append((e.ts, host, ma.group(1)))
             mh = RE_NOHBA.search(msg)
             if mh:
                 A["authfail"][("pg_hba kaydı yok", mh.group(2), mh.group(3), mh.group(1))] += 1
+                if len(A["authfail_ev"]) < 200000:
+                    A["authfail_ev"].append((e.ts, mh.group(1), mh.group(2)))
             continue
 
         m = RE_LOCKWAIT.search(msg)
         if m:
-            l = A["locks"][m.group(1)]
+            mode, target, waited = m.group(1), m.group(2), float(m.group(3))
+            l = A["locks"][mode]
             l[0] += 1
-            l[1] = max(l[1], float(m.group(3)))
-            l[2] += float(m.group(3))
+            l[1] = max(l[1], waited)
+            l[2] += waited
+            kind = target.split()[0]
+            A["lock_kind"][kind] += 1
             A["hourly"]["lock"][hk] += 1
+            raw = e.extra.get("STATEMENT") or pid_stmt.get(e.pid)
+            waiter = fingerprint(raw) if raw else "(sorgu loglanmamış)"
+            q = A["lockq"].setdefault(waiter, {"n": 0, "kinds": collections.Counter(), "blockers": collections.Counter(),
+                                               "max": 0.0})
+            q["n"] += 1
+            q["kinds"]["%s / %s" % (mode, kind)] += 1
+            q["max"] = max(q["max"], waited)
+            hm = RE_HOLDER.search(e.extra.get("DETAIL", ""))
+            if hm:
+                holder = hm.group(1).split(",")[0].strip()
+                braw = pid_stmt.get(holder)
+                q["blockers"][fingerprint(braw) if braw else "(pid %s: sorgusu logda yok)" % holder] += 1
+            continue
+        if msg.startswith("checkpoints are occurring too frequently"):
+            A["ckpt_freq"] += 1
             continue
         m = RE_CKPT_START.match(msg)
         if m:
@@ -563,10 +646,27 @@ def analyze(entries, since=None, until=None):
             continue
         m = RE_AUTOVAC.match(msg)
         if m:
+            table_name, kind = m.group(4), m.group(2)
+            v = A["vac"].setdefault(table_name, {"vacuum": 0, "analyze": 0, "elapsed": 0.0, "removed": 0,
+                                                 "notrem_max": 0, "xid_age_max": 0, "wrap": 0, "skipped": 0})
+            v[kind] += 1
             el = RE_ELAPSED.search(msg)
-            av = A["autovac"][(m.group(2), m.group(1))]
-            av[0] += 1
-            av[1] += float(el.group(1)) if el else 0
+            v["elapsed"] += float(el.group(1)) if el else 0
+            if m.group(3) or (m.group(1) and "wraparound" in msg):
+                v["wrap"] += 1
+            tm = RE_TUPLES.search(msg)
+            if tm:
+                v["removed"] += int(tm.group(1))
+                v["notrem_max"] = max(v["notrem_max"], int(tm.group(3)))
+            xm = RE_XIDAGE.search(msg)
+            if xm:
+                v["xid_age_max"] = max(v["xid_age_max"], int(xm.group(1)))
+            continue
+        m = RE_SKIPVAC.match(msg)
+        if m:
+            v = A["vac"].setdefault(m.group(1), {"vacuum": 0, "analyze": 0, "elapsed": 0.0, "removed": 0,
+                                                 "notrem_max": 0, "xid_age_max": 0, "wrap": 0, "skipped": 0})
+            v["skipped"] += 1
             continue
         m = RE_TEMP.match(msg)
         if m:
@@ -576,12 +676,257 @@ def analyze(entries, since=None, until=None):
             t[0] += 1
             t[1] += size
             t[2] = max(t[2], size)
+            sizes = A["temp_role"][e.user or "?"]
+            if len(sizes) < 20000:
+                sizes.append(size)
+            continue
+        m = RE_CONN_RECV.match(msg)
+        if m:
+            if e.pid:
+                if len(pid_host) > 200000:
+                    pid_host.clear()
+                pid_host[e.pid] = m.group(1)
             continue
         m = RE_CONN.match(msg)
         if m:
             A["conn"]["%s@%s" % (m.group(1), m.group(2) or "replication")] += 1
             A["hourly"]["conn"][hk] += 1
+            continue
+        m = RE_DISCONN.match(msg)
+        if m:
+            secs = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+            s = A["sessions"]["%s@%s" % (m.group(4), m.group(5))]
+            s[0] += 1
+            s[1] += secs
+            s[2] += 1 if secs < 1.0 else 0
     return A
+
+
+def percentile(values, p):
+    if not values:
+        return 0
+    v = sorted(values)
+    return v[min(len(v) - 1, int(round(p * (len(v) - 1))))]
+
+
+def error_spikes(A, daily):
+    """Hata sayısı medyanın 3 katını (en az 10) aşan saat/gün kovaları."""
+    tot = collections.Counter()
+    for lvl in ("ERROR", "FATAL", "PANIC"):
+        for ts, v in A["hourly"][lvl].items():
+            tot[bucket_key(ts, daily)] += v
+    if not A["first"]:
+        return {}
+    keys = bucket_range(A["first"], A["last"], daily)
+    vals = sorted(tot.get(k, 0) for k in keys)
+    med = vals[len(vals) // 2] if vals else 0
+    limit = max(10, 3 * med)
+    return {k: tot[k] for k in keys if tot.get(k, 0) > limit}
+
+
+def brute_force(A):
+    """Aynı kaynaktan 5 dakika içinde 20+ başarısız giriş -> {host: (en yoğun pencere, adet, kullanıcılar)}"""
+    by_host = collections.defaultdict(list)
+    for ts, host, user in A["authfail_ev"]:
+        by_host[host].append((ts, user))
+    out = {}
+    win = datetime.timedelta(minutes=5)
+    for host, evs in by_host.items():
+        evs.sort()
+        j, best = 0, (0, None)
+        for i in range(len(evs)):
+            while evs[i][0] - evs[j][0] > win:
+                j += 1
+            if i - j + 1 > best[0]:
+                best = (i - j + 1, evs[j][0])
+        if best[0] >= 20:
+            out[host] = (best[1], best[0], sorted(set(u for _, u in evs))[:10], len(evs))
+    return out
+
+
+def suggest_work_mem(sizes):
+    """Temp dosyaların %90'ını bellekte tutacak, 2'nin kuvveti MB değer (64MB-2GB)."""
+    p90 = percentile(sizes, 0.9)
+    mb = 64
+    while mb * 1024 * 1024 < p90 and mb < 2048:
+        mb *= 2
+    return p90, mb
+
+
+# --------------------------------------------------------------------------- #
+# Öneri motoru: bulguları önceliklendirilmiş aksiyonlara çevirir
+# --------------------------------------------------------------------------- #
+def recommend(A, daily):
+    R = []
+
+    def add(sev, title, evidence, action):
+        R.append((sev, title, evidence, action))
+
+    labels = collections.Counter(ev[1] for ev in A["events"])
+    for label, n in labels.items():
+        if "SIGKILL" in label:
+            add("KRİTİK", "OOM killer PostgreSQL süreçlerini öldürdü",
+                "%d kez SIGKILL; ardından tüm bağlantılar koptu ve crash recovery yapıldı." % n,
+                "1) dmesg / journalctl -k | grep -i oom ile doğrulayın.\n"
+                "2) shared_buffers + work_mem × max_connections toplamını RAM ile karşılaştırın (pg_config_advisor.py hesaplar).\n"
+                "3) vm.overcommit_memory=2 ve uygun vm.overcommit_ratio değerlendirin.")
+        elif "Disk dolu" in label:
+            add("KRİTİK", "Disk doldu", "%d 'No space left on device' hatası." % n,
+                "df -h ile veri, WAL (pg_wal) ve log dizinlerini kontrol edin. Pasif replication slot'lar ve\n"
+                "temp dosyalar en sık sebeptir: SELECT slot_name, active FROM pg_replication_slots;")
+        elif "wraparound" in label:
+            add("KRİTİK", "Transaction ID wraparound uyarısı", "%d uyarı satırı." % n,
+                "SELECT datname, age(datfrozenxid) FROM pg_database ORDER BY 2 DESC;\n"
+                "En yaşlı veritabanında VACUUM (FREEZE) planlayın; uzun transaction'ları sonlandırın.")
+        elif "WAL silinmiş" in label:
+            add("KRİTİK", "Replika ihtiyaç duyduğu WAL'ı bulamıyor", "%d kez 'requested WAL segment has already been removed'." % n,
+                "Replika yeniden kurulmalı (pg_basebackup). Tekrarlamaması için replication slot veya yeterli wal_keep_size kullanın.")
+        elif "Bağlantı limiti" in label:
+            add("UYARI", "max_connections doldu", "%d kez yeni bağlantı reddedildi." % n,
+                "Uygulamalarda connection pool ayarlarını kontrol edin; PgBouncer (transaction mode) değerlendirin.")
+        elif "Replika çakışması" in label:
+            add("ÖNERİ", "Replikada sorgular iptal ediliyor", "%d sorgu 'conflict with recovery' ile iptal edildi." % n,
+                "Replikada hot_standby_feedback = on veya max_standby_streaming_delay artırımı değerlendirin.")
+
+    bf = brute_force(A)
+    for host, (start, n, users, total) in sorted(bf.items(), key=lambda kv: -kv[1][1])[:5]:
+        add("KRİTİK", "Kaba kuvvet (brute-force) girişimi şüphesi: %s" % host,
+            "%s civarında 5 dakikada %d başarısız giriş (toplam %d); denenen kullanıcılar: %s." % (
+                start.strftime("%m-%d %H:%M"), n, total, ", ".join(users)),
+            "Kaynağı güvenlik ekibine bildirin; firewall / pg_hba.conf ile erişimi kısıtlayın.\n"
+            "Not: kaynak host için log_connections = on gereklidir.")
+
+    vac_blocked = sorted([(t, v) for t, v in A["vac"].items() if v["notrem_max"] >= 10000],
+                         key=lambda kv: -kv[1]["notrem_max"])
+    if vac_blocked:
+        top = ", ".join("%s (%s)" % (t.split(".")[-1], "{:,}".format(v["notrem_max"])) for t, v in vac_blocked[:5])
+        age = max(v["xid_age_max"] for _, v in vac_blocked)
+        add("UYARI", "Uzun transaction vacuum'u engelliyor",
+            "%d tabloda ölü satırlar silinemedi (dead but not yet removable): %s.%s" % (
+                len(vac_blocked), top, (" Vacuum anındaki en büyük XID yaşı: {:,}.".format(age)) if age else ""),
+            "En eski transaction'ları bulun:\n"
+            "SELECT pid, usename, state, now() - xact_start AS sure, left(query, 80)\n"
+            "  FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 10;\n"
+            "Ayrıca pasif replication slot, hot_standby_feedback açık replika ve pg_prepared_xacts kontrol edin.\n"
+            "Kalıcı çözüm: idle_in_transaction_session_timeout = '10min'.")
+    wraps = [t for t, v in A["vac"].items() if v["wrap"]]
+    if wraps:
+        add("UYARI", "Wraparound önleyici (aggressive) vacuum çalıştı",
+            "%d tabloda: %s" % (len(wraps), ", ".join(w.split(".")[-1] for w in wraps[:8])),
+            "SELECT relname, age(relfrozenxid) FROM pg_class WHERE relkind='r' ORDER BY 2 DESC LIMIT 10;\n"
+            "Büyük tablolar için yoğun olmayan saatlerde planlı VACUUM (FREEZE) çalıştırın.")
+    skipped = [(t, v["skipped"]) for t, v in A["vac"].items() if v["skipped"]]
+    if skipped:
+        add("ÖNERİ", "Autovacuum kilit alamadığı için atlandı",
+            "%d tablo, toplam %d kez: %s" % (len(skipped), sum(s for _, s in skipped),
+                                             ", ".join(t.split(".")[-1] for t, _ in skipped[:6])),
+            "Bu tablolarda uzun süren kilitler (DDL, LOCK TABLE, uzun transaction) var; kilit sahiplerini inceleyin.")
+
+    ck_total = sum(A["ckpt_reason"].values())
+    wal = A["ckpt_reason"].get("wal", 0)
+    if A["ckpt_freq"] or (ck_total >= 5 and wal / float(ck_total) > 0.2):
+        add("UYARI", "Checkpoint'ler WAL dolduğu için çok sık tetikleniyor",
+            "Checkpoint'lerin %%%d'i 'wal' sebepli%s." % (
+                100 * wal / max(ck_total, 1),
+                (", %d kez 'checkpoints are occurring too frequently' uyarısı" % A["ckpt_freq"]) if A["ckpt_freq"] else ""),
+            "max_wal_size değerini 2-4 katına çıkarın (ALTER SYSTEM SET max_wal_size = '16GB'; SELECT pg_reload_conf();).\n"
+            "Hedef: checkpoint'lerin büyük çoğunluğu 'time' sebepli olmalı.")
+
+    if A["deadlocks"]:
+        add("UYARI", "Deadlock'lar oluşuyor", "%d deadlock." % len(A["deadlocks"]),
+            "Rapordaki deadlock detaylarında çakışan sorguları inceleyin. Çözüm genelde satırları/tabloları\n"
+            "tüm kod yollarında AYNI SIRADA güncellemek veya transaction'ları kısaltmaktır.")
+    waits = sum(q["n"] for q in A["lockq"].values())
+    if waits:
+        top_fp, top_q = max(A["lockq"].items(), key=lambda kv: kv[1]["n"])
+        share = 100.0 * top_q["n"] / waits
+        tx_share = 100.0 * A["lock_kind"].get("transaction", 0) / max(sum(A["lock_kind"].values()), 1)
+        rel_share = 100.0 * A["lock_kind"].get("relation", 0) / max(sum(A["lock_kind"].values()), 1)
+        if share >= 30 and tx_share >= 60 and re.match(r"\s*(UPDATE|DELETE|SELECT .* FOR UPDATE)", top_fp, re.I):
+            add("UYARI", "Sıcak satır (hot-row) çekişmesi",
+                "Kilit beklemelerinin %%%d'i tek bir sorgu kalıbından ve %%%d'i satır kilidi (transaction) beklemesi: %s" % (
+                    share, tx_share, top_fp[:160]),
+                "Aynı satırı çok sayıda oturum güncelliyor (sayaç, stok, bakiye gibi). Seçenekler: güncellemeyi\n"
+                "kuyruklamak/toplu yapmak, satırı bölmek (sharded counter), transaction'ı kısaltmak, SKIP LOCKED.")
+        elif rel_share >= 30:
+            add("UYARI", "Tablo seviyesinde kilit beklemeleri",
+                "Kilit beklemelerinin %%%d'i tablo (relation) kilidi." % rel_share,
+                "İş saatlerinde çalışan DDL, VACUUM FULL, REINDEX veya LOCK TABLE işlemlerini bakım penceresine taşıyın;\n"
+                "DDL öncesi SET lock_timeout = '5s' kullanın.")
+        elif waits >= 10:
+            add("ÖNERİ", "Kilit beklemeleri", "%d kilit beklemesi; en çok bekleyen kalıbın payı %%%d." % (waits, share),
+                "Raporun 'Kilitler' bölümündeki bekleyen/bloklayan sorgu çiftlerini inceleyin.")
+
+    for role, sizes in sorted(A["temp_role"].items(), key=lambda kv: -sum(kv[1]))[:5]:
+        if len(sizes) >= 10:
+            p90, mb = suggest_work_mem(sizes)
+            add("ÖNERİ", "'%s' rolü için work_mem" % role,
+                "%d temp dosya, toplam %s; %%90'ı %s veya daha küçük." % (len(sizes), fmt_size(sum(sizes)), fmt_size(p90)),
+                "ALTER ROLE \"%s\" SET work_mem = '%dMB';\n"
+                "Global work_mem'i büyütmek yerine sadece bu rol için artırın; değer sorgu başına birden çok kez ayrılabilir, bellek etkisini izleyin." % (role, mb))
+
+    total = sum(s["total"] for s in A["slow"].values())
+    if total:
+        fp, s = max(A["slow"].items(), key=lambda kv: kv[1]["total"])
+        share = 100.0 * s["total"] / total
+        if share >= 25:
+            add("UYARI", "Tek sorgu kalıbı yavaş sorgu süresinin %%%d'ini oluşturuyor" % share,
+                "%d çalıştırma, toplam %s, ortalama %s: %s" % (s["n"], fmt_ms(s["total"]), fmt_ms(s["total"] / s["n"]), fp[:160]),
+                "Bu sorguyu iyileştirmek en yüksek getiriyi sağlar:\n"
+                "EXPLAIN (ANALYZE, BUFFERS) <örnek sorgu>;  -- Seq Scan, yanlış satır tahmini ve sort/hash diske taşmasına bakın.")
+
+    sess = [(k, v) for k, v in A["sessions"].items() if v[0] >= 100 and v[2] / float(v[0]) >= 0.5]
+    if sess:
+        k, v = max(sess, key=lambda kv: kv[1][0])
+        add("ÖNERİ", "Kısa ömürlü bağlantılar: connection pool eksik",
+            "%d kaynakta oturumların yarısından fazlası 1 saniyeden kısa; örn. %s: %d oturum, %%%d'i < 1 sn." % (
+                len(sess), k, v[0], 100 * v[2] / v[0]),
+            "Her bağlantı yeni bir süreç açar (~ms'ler + bellek). Uygulama tarafında pool veya PgBouncer kullanın.")
+    ci = collections.Counter()
+    for (label, who), n in A["connissues"].items():
+        ci[label] += n
+    if ci.get("Açık transaction varken istemci koptu", 0) >= 10:
+        add("UYARI", "İstemciler açık transaction'la kopuyor",
+            "%d kez 'unexpected EOF with an open transaction'." % ci["Açık transaction varken istemci koptu"],
+            "Uygulama/pool timeout'ları veya ağ kesintileri transaction'ları yarıda bırakıyor. Hangi kullanıcıdan geldiği\n"
+            "'Bağlantı Sağlığı' tablosunda; uygulama ekibiyle timeout ayarlarını hizalayın.")
+    if ci.get("idle-in-transaction timeout ile sonlandırıldı", 0) >= 10:
+        add("ÖNERİ", "Uygulama transaction'ları açık bırakıyor",
+            "%d oturum idle-in-transaction timeout ile kapatıldı." % ci["idle-in-transaction timeout ile sonlandırıldı"],
+            "Timeout işini yapıyor; ancak kök neden uygulamada BEGIN sonrası COMMIT/ROLLBACK unutulması veya uzun iş mantığıdır.")
+    if ci.get("statement_timeout ile iptal", 0) >= 10:
+        add("ÖNERİ", "statement_timeout ile iptal edilen sorgular",
+            "%d sorgu zaman aşımıyla iptal edildi." % ci["statement_timeout ile iptal"],
+            "Hata kalıpları tablosundaki örnek sorguları EXPLAIN ile inceleyin; timeout'u artırmak yerine sorguyu iyileştirin.")
+
+    spikes = error_spikes(A, daily)
+    if spikes:
+        worst = max(spikes.items(), key=lambda kv: kv[1])
+        add("ÖNERİ", "Hata patlaması", "%d %s normalin 3 katından fazla hata; en kötüsü %s (%d hata). Grafikte ▲ ile işaretli." % (
+            len(spikes), "gün" if daily else "saatte", worst[0], worst[1]),
+            "Bu zaman aralıklarını deploy, batch iş ve altyapı olaylarıyla karşılaştırın.")
+
+    missing = []
+    if not A["slow"]:
+        missing.append("log_min_duration_statement = 1000")
+    if not A["ckpt"]:
+        missing.append("log_checkpoints = on")
+    if not A["vac"]:
+        missing.append("log_autovacuum_min_duration = '10s'")
+    if not A["conn"]:
+        missing.append("log_connections = on")
+    if not A["sessions"]:
+        missing.append("log_disconnections = on")
+    if not A["temp"]:
+        missing.append("log_temp_files = '10MB'")
+    if missing:
+        add("ÖNERİ", "Rapor için eksik log ayarları",
+            "Bu bölümler için logda veri yok: %s." % ", ".join(m.split(" =")[0] for m in missing),
+            "\n".join("ALTER SYSTEM SET %s;" % m for m in missing) + "\nSELECT pg_reload_conf();")
+
+    order = {"KRİTİK": 0, "UYARI": 1, "ÖNERİ": 2}
+    return sorted(R, key=lambda r: order[r[0]])
+
 
 
 # --------------------------------------------------------------------------- #
@@ -617,10 +962,12 @@ def build_html(A, files, top):
         kpi("Checkpoint", len(A["ckpt"]), "blu"),
     ])
     per = "Günlük" if daily else "Saatlik"
+    recs = recommend(A, daily)
     chart = svg_stacked(keys, [("PANIC", PAL["dred"], agg(A["hourly"]["PANIC"])),
                                ("FATAL", PAL["red"], agg(A["hourly"]["FATAL"])),
                                ("ERROR", PAL["org"], agg(A["hourly"]["ERROR"])),
-                               ("WARNING", PAL["yel"], agg(A["hourly"]["WARNING"]))])
+                               ("WARNING", PAL["yel"], agg(A["hourly"]["WARNING"]))],
+                        marks=error_spikes(A, daily))
     chart2 = svg_lines(keys, [("Yavaş sorgu", PAL["blu"], agg(A["hourly"]["slow"])),
                               ("Kilit bekleme", PAL["red"], agg(A["hourly"]["lock"])),
                               ("Yeni bağlantı", PAL["teal"], agg(A["hourly"]["conn"]))])
@@ -638,6 +985,15 @@ def build_html(A, files, top):
                                                     card("%s yavaş sorgu, kilit ve bağlantı" % per, chart2)) +
                  "<div class='grid2' style='margin-top:16px'>%s%s</div>" % (
                      card("Log seviyeleri", donut), card("Veritabanına göre yavaş sorgu süresi", donut2)))]
+
+    rc = collections.Counter(r[0] for r in recs)
+    rec_html = ("<div class='kpis'>%s%s%s</div>" % (kpi("Kritik", rc["KRİTİK"], status(rc["KRİTİK"])),
+                                                    kpi("Uyarı", rc["UYARI"], "org" if rc["UYARI"] else "grn"),
+                                                    kpi("Öneri", rc["ÖNERİ"], "blu")) +
+                ("".join(rec_card(*r) for r in recs) if recs else
+                 "<div class='note' style='border-color:var(--grn)'>Loglarda aksiyon gerektiren bir bulgu yok.</div>") +
+                "<p class='mut'>Öneriler log kanıtına dayanan başlangıç noktalarıdır; production'da uygulamadan önce test ortamında doğrulayın.</p>")
+    sections.append(("Ne Yapmalı? (%d aksiyon)" % len(recs), rec_html))
 
     ev_rows = [[esc(ts.strftime("%Y-%m-%d %H:%M:%S")), "<span class='tag t-%s'>%s</span>" % (c, esc(l)), code(m, 300)]
                for ts, l, c, m in A["events"][-200:]]
@@ -666,8 +1022,18 @@ def build_html(A, files, top):
     rows = [[esc(mode), str(v[0]), esc(fmt_ms(v[2] / v[0])), esc(fmt_ms(v[1]))]
             for mode, v in sorted(A["locks"].items(), key=lambda kv: -kv[1][0])]
     dl = [[esc(ts.strftime("%Y-%m-%d %H:%M:%S")), code(d, 400), code(s, 300)] for ts, d, s in A["deadlocks"][-50:]]
+    lq_total = sum(q["n"] for q in A["lockq"].values()) or 1
+    lq_rows = [[databar(100.0 * q["n"] / lq_total, share_color(100.0 * q["n"] / lq_total), str(q["n"])),
+                esc(", ".join("%s (%d)" % kv for kv in q["kinds"].most_common(2))),
+                code(fp, 300),
+                "".join(code(b, 200) + "<div class='mut'>%d kez</div>" % n for b, n in q["blockers"].most_common(2)) or "<span class='mut'>-</span>"]
+               for fp, q in sorted(A["lockq"].items(), key=lambda kv: -kv[1]["n"])[:top]]
     sections.append(("Kilitler ve Deadlock'lar",
-                     "<h3>Kilit beklemeleri (log_lock_waits)</h3>" +
+                     "<h3>En çok bekleyen sorgular ve onları bloklayanlar</h3>" +
+                     table(["Bekleme", "Kilit / hedef", "Bekleyen sorgu", "Bloklayan (son bilinen sorgusu)"], lq_rows) +
+                     "<p class='mut'>Hedef 'transaction' = satır kilidi (aynı satırı güncelleyen oturumlar); 'relation' = tablo kilidi (DDL, LOCK TABLE). "
+                     "Bloklayan sorgu, kilidi tutan sürecin logdaki son sorgusudur; tam doğruluk için log_min_duration_statement değerini düşürün.</p>"
+                     "<h3>Kilit modlarına göre</h3>" +
                      table(["Kilit modu", "Adet", "Ortalama bekleme*", "En uzun*"], rows) +
                      "<p class='mut'>* Log satırındaki süre, bekleme o an deadlock_timeout'u aştığında yazılır; gerçek bekleme daha uzun olabilir.</p>"
                      "<h3>Deadlock'lar</h3>" + table(["Zaman", "Detay", "Sorgu"], dl)))
@@ -682,21 +1048,62 @@ def build_html(A, files, top):
         ck_html = warn + table(["Adet", "Ortalama süre", "En uzun", "Ortalama yazılan buffer", "Tetiklenme sebepleri"], [[
             str(len(ck)), "%.1f sn" % (sum(c[1] for c in ck) / len(ck)), "%.1f sn" % max(c[1] for c in ck),
             "%d" % (sum(c[0] for c in ck) / len(ck)), esc(reasons)]])
-    av = sorted(A["autovac"].items(), key=lambda kv: -kv[1][1])[:top]
-    av_rows = [[code(t, 120), esc(kind), str(v[0]), "%.1f sn" % v[1]] for (t, kind), v in av]
-    sections.append(("Checkpoint ve Autovacuum", "<h3>Checkpoint</h3>" + ck_html +
-                     "<h3>En uzun süren autovacuum / autoanalyze</h3>" + table(["Tablo", "Tür", "Adet", "Toplam süre"], av_rows)))
+    def vac_status(v):
+        tags = []
+        if v["notrem_max"] >= 10000:
+            tags.append("<span class='tag t-red'>uzun transaction engelliyor</span>")
+        if v["wrap"]:
+            tags.append("<span class='tag t-org'>wraparound vacuum</span>")
+        if v["skipped"]:
+            tags.append("<span class='tag t-org'>kilit yüzünden atlandı ×%d</span>" % v["skipped"])
+        return "".join(tags) or "<span class='tag t-grn'>normal</span>"
+    av = sorted(A["vac"].items(), key=lambda kv: (-(kv[1]["notrem_max"] >= 10000), -kv[1]["wrap"], -kv[1]["elapsed"]))[:top]
+    av_rows = [[code(t, 120), vac_status(v), "%d / %d" % (v["vacuum"], v["analyze"]), "%.1f sn" % v["elapsed"],
+                "{:,}".format(v["removed"]), "{:,}".format(v["notrem_max"]),
+                "{:,}".format(v["xid_age_max"]) if v["xid_age_max"] else "-"] for t, v in av]
+    sections.append(("Checkpoint ve Vacuum Sağlığı", "<h3>Checkpoint</h3>" + ck_html +
+                     "<h3>Autovacuum (tablo bazında)</h3>" + table(
+                         ["Tablo", "Durum", "Vacuum / Analyze", "Toplam süre", "Silinen ölü satır",
+                          "Silinemeyen (en çok)", "XID yaşı (en çok)"], av_rows) +
+                     "<p class='mut'>'Silinemeyen' satırlar, vacuum anında açık olan daha eski bir transaction (veya replication slot / replika) "
+                     "yüzünden temizlenemeyen ölü satırlardır; bloat'un en yaygın sebebidir.</p>"))
 
     tp = sorted(A["temp"].items(), key=lambda kv: -kv[1][1])[:top]
-    sections.append(("Temp Dosya Üreten Sorgular", table(
-        ["Adet", "Toplam boyut", "En büyük", "Sorgu kalıbı"],
-        [[str(v[0]), esc(fmt_size(v[1])), esc(fmt_size(v[2])), code(fp)] for fp, v in tp]) +
-        "<p class='mut'>work_mem'e sığmayıp diske taşan sort/hash işlemleri. Çözüm: sorgu/index iyileştirme veya ilgili rol için work_mem artırma.</p>"))
+    role_rows = []
+    for role, sizes in sorted(A["temp_role"].items(), key=lambda kv: -sum(kv[1]))[:top]:
+        p90, mb = suggest_work_mem(sizes)
+        role_rows.append([esc(role), str(len(sizes)), esc(fmt_size(sum(sizes))), esc(fmt_size(p90)),
+                          "<code>ALTER ROLE \"%s\" SET work_mem = '%dMB';</code>" % (esc(role), mb) if len(sizes) >= 10
+                          else "<span class='mut'>yeterli örnek yok</span>"])
+    sections.append(("Temp Dosyalar ve work_mem",
+                     "<h3>Rol bazında öneri</h3>" + table(["Rol", "Temp dosya", "Toplam", "%90'ı ≤", "Önerilen ayar"], role_rows) +
+                     "<h3>Temp dosya üreten sorgular</h3>" + table(
+                         ["Adet", "Toplam boyut", "En büyük", "Sorgu kalıbı"],
+                         [[str(v[0]), esc(fmt_size(v[1])), esc(fmt_size(v[2])), code(fp)] for fp, v in tp]) +
+                     "<p class='mut'>work_mem'e sığmayıp diske taşan sort/hash işlemleri. Önce sorgu/index iyileştirme; "
+                     "gerekiyorsa global değer yerine sadece ilgili rolün work_mem değerini artırın.</p>"))
+
+    sess_rows = [[esc(k), str(v[0]), esc(fmt_ms(1000.0 * v[1] / v[0])),
+                  databar(100.0 * v[2] / v[0], PAL["red"] if v[2] / float(v[0]) >= 0.5 else PAL["grn"])]
+                 for k, v in sorted(A["sessions"].items(), key=lambda kv: -kv[1][0])[:top]]
+    ci_rows = [[esc(label), esc(who), str(n)] for (label, who), n in A["connissues"].most_common(top)]
+    sections.append(("Bağlantı Sağlığı",
+                     "<h3>Oturum süreleri (log_disconnections)</h3>" +
+                     (table(["Kullanıcı@DB", "Oturum", "Ortalama süre", "1 sn'den kısa"], sess_rows) if sess_rows else
+                      "<p class='mut'>Oturum süresi verisi yok. log_disconnections = on ile açılır.</p>") +
+                     "<p class='mut'>Oturumların çoğu 1 saniyeden kısaysa uygulama her işte yeni bağlantı açıyor demektir: connection pool / PgBouncer.</p>"
+                     "<h3>Kopmalar, iptaller ve zaman aşımları</h3>" + table(["Olay", "Kullanıcı@DB", "Adet"], ci_rows)))
 
     af = [[esc(k[0]), esc(k[1]), esc(k[2]), esc(k[3]), str(n)] for k, n in A["authfail"].most_common(top)]
     cn = [[esc(k), str(n)] for k, n in A["conn"].most_common(top)]
+    bf_rows = [[esc(h), esc(start.strftime("%Y-%m-%d %H:%M")), "<span class='tag t-red'>%d / 5 dk</span>" % n, str(total), esc(", ".join(users))]
+               for h, (start, n, users, total) in sorted(brute_force(A).items(), key=lambda kv: -kv[1][1])]
     sections.append(("Güvenlik ve Bağlantılar",
+                     ("<h3>Kaba kuvvet (brute-force) şüphesi</h3>" +
+                      table(["Kaynak host", "En yoğun an", "Yoğunluk", "Toplam deneme", "Denenen kullanıcılar"], bf_rows)
+                      if bf_rows else "") +
                      "<h3>Başarısız oturum açma</h3>" + table(["Tür", "Kullanıcı", "Veritabanı", "Kaynak host", "Adet"], af) +
+                     "<p class='mut'>Kaynak host'un görünmesi için log_connections = on gerekir ('?' görünüyorsa kapalıdır).</p>" +
                      "<h3>En çok bağlanan kullanıcı@veritabanı</h3>" +
                      (table(["Kullanıcı@DB", "Bağlantı"], cn) if cn else "<p class='mut'>Bağlantı logu yok (log_connections).</p>")))
 

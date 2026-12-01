@@ -129,6 +129,54 @@ def cb_facts():
             "security": {"tlsMinVersion": "tlsv1", "disableUIOverHttp": False}}
 
 
+def scenario_log():
+    """Öneri motorunun her kuralını tetikleyen uydurma PG logu."""
+    L = []
+
+    def w(ts, pid, who, level, msg):
+        L.append("2026-11-30 %s.000 +03 [%d] %s %s:  %s" % (ts, pid, who, level, msg))
+    # Kaba kuvvet: aynı host'tan 3 dakikada 25 deneme
+    for i in range(25):
+        pid = 5000 + i
+        ts = "03:%02d:%02d" % (i // 10, (i * 7) % 60)
+        w(ts, pid, "[unknown]@[unknown]", "LOG", "connection received: host=10.6.6.6 port=%d" % (40000 + i))
+        w(ts, pid, "admin@postgres", "FATAL", 'password authentication failed for user "admin"')
+    # Uzun transaction vacuum'u engelliyor + wraparound + atlanan vacuum
+    w("04:00:00", 6001, "", "LOG", 'automatic vacuum of table "shop.public.orders": index scans: 1')
+    L.append("\ttuples: 1000 removed, 900000 remain, 250000 are dead but not yet removable")
+    L.append("\tremovable cutoff: 1200, which was 1500000 XIDs old when operation ended")
+    L.append("\tsystem usage: CPU: user: 1.0 s, system: 0.1 s, elapsed: 12.50 s")
+    w("04:10:00", 6002, "", "LOG", 'automatic aggressive vacuum to prevent wraparound of table "shop.public.events": index scans: 0')
+    L.append("\tsystem usage: CPU: user: 9.0 s, system: 1.1 s, elapsed: 300.00 s")
+    w("04:20:00", 6003, "", "LOG", 'skipping vacuum of "audit_log" --- lock not available')
+    # Hot-row: bloklayan pid'in sorgusu önce loglanır
+    w("05:00:00", 7001, "app@shop", "LOG", "duration: 1500.000 ms  statement: UPDATE stock SET qty = qty - 1 WHERE item_id = 9")
+    for i in range(12):
+        pid = 7100 + i
+        w("05:01:%02d" % i, pid, "app@shop", "LOG",
+          "process %d still waiting for ShareLock on transaction 9999 after 1000.000 ms" % pid)
+        L.append("2026-11-30 05:01:%02d.000 +03 [%d] app@shop DETAIL:  Process holding the lock: 7001. Wait queue: %d." % (i, pid, pid))
+        L.append("2026-11-30 05:01:%02d.000 +03 [%d] app@shop STATEMENT:  UPDATE stock SET qty = qty - 1 WHERE item_id = 9" % (i, pid))
+    # report rolü temp dosyaları
+    for i in range(12):
+        w("06:00:%02d" % i, 8000 + i, "report@dwh", "LOG",
+          'temporary file: path "base/pgsql_tmp/pgsql_tmp%d.0", size %d' % (8000 + i, (40 + i) * 1024 * 1024))
+    # Kısa oturumlar ve açık transaction'la kopmalar
+    for i in range(120):
+        w("07:%02d:%02d" % (i // 60, i % 60), 9000 + i, "api@crm", "LOG",
+          "disconnection: session time: 0:00:00.0%02d user=api database=crm host=10.0.0.7 port=5000" % (i % 90 + 10))
+    for i in range(12):
+        w("07:30:%02d" % i, 9500 + i, "api@crm", "LOG", "unexpected EOF on client connection with an open transaction")
+    # Sık checkpoint
+    w("08:00:00", 100, "", "LOG", "checkpoints are occurring too frequently (12 seconds apart)")
+    # Hata patlaması: 09:00 saatinde 60 hata, diğer saatlerde 1-2
+    for h in range(10, 20):
+        w("%02d:00:00" % h, 200 + h, "app@shop", "ERROR", 'relation "x" does not exist')
+    for i in range(60):
+        w("09:%02d:00" % i, 300 + i, "app@shop", "ERROR", "canceling statement due to statement timeout")
+    return "\n".join(L) + "\n"
+
+
 def test_advisor(rel, facts, expect, title):
     print("\n[%s]" % title)
     mod = load(rel)
@@ -179,7 +227,7 @@ def main():
     check("deadlock = 1", len(A["deadlocks"]) == 1)
     check("kilit bekleme ShareLock", A["locks"]["ShareLock"][0] == 1)
     check("checkpoint 2 adet, sebep wal", len(A["ckpt"]) == 2 and A["ckpt_reason"]["wal"] == 1)
-    check("autovacuum süresi 42.7 sn", abs(A["autovac"][("shop.public.orders", "vacuum")][1] - 42.7) < 0.01)
+    check("autovacuum süresi 42.7 sn", abs(A["vac"]["shop.public.orders"]["elapsed"] - 42.7) < 0.01)
     check("temp file 500MB", sum(v[1] for v in A["temp"].values()) == 524288000)
     check("auth hatası 2 (şifre + pg_hba)", sum(A["authfail"].values()) == 2)
     labels = [e[1] for e in A["events"]]
@@ -189,6 +237,30 @@ def main():
         out = os.path.join(d, "pg.html")
         rc, msg = run_cli("postgresql/logs/pg_log_report.py", [os.path.join(FIX, "postgresql-sample.log"), "-o", out])
         check("CLI HTML üretimi", rc == 0 and "<svg" in open(out, encoding="utf-8").read())
+
+    print("\n[PostgreSQL log: öneri motoru senaryoları]")
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "scenario.log")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(scenario_log())
+        A = mod.analyze(mod.iter_entries([path]))
+        recs = mod.recommend(A, False)
+        titles = " | ".join(r[1] for r in recs)
+        for needle in ("Kaba kuvvet", "vacuum'u engelliyor", "Wraparound", "kilit alamadığı", "Sıcak satır",
+                       "'report' rolü için work_mem", "Kısa ömürlü bağlantılar", "açık transaction'la kopuyor",
+                       "çok sık tetikleniyor", "Hata patlaması"):
+            check("öneri: " + needle, needle in titles)
+        bf = mod.brute_force(A)
+        check("brute-force host 10.6.6.6 tespit", "10.6.6.6" in bf and bf["10.6.6.6"][1] >= 20)
+        q = A["lockq"][[k for k in A["lockq"] if k.startswith("UPDATE stock")][0]]
+        check("bloklayan sorgu pid'den bulundu", any(b.startswith("UPDATE stock") for b in q["blockers"]))
+        v = A["vac"]["shop.public.orders"]
+        check("silinemeyen ölü satır ve XID yaşı", v["notrem_max"] == 250000 and v["xid_age_max"] == 1500000)
+        check("KRİTİK öneriler en üstte", recs[0][0] == "KRİTİK")
+        out = os.path.join(d, "s.html")
+        rc, msg = run_cli("postgresql/logs/pg_log_report.py", [path, "-o", out])
+        html_text = open(out, encoding="utf-8").read()
+        check("HTML: 'Ne Yapmalı?' bölümü ve anomali işareti", rc == 0 and "Ne Yapmalı?" in html_text and "class='mark'" in html_text)
 
     print("\n[MySQL slow log raporu]")
     mod = load("mysql/logs/mysql_slowlog_report.py")
