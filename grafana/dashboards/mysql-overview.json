@@ -903,7 +903,7 @@
                         "index": 0
                       },
                       "1": {
-                        "text": "Çalışıyor",
+                        "text": "ÇALIŞIYOR",
                         "color": "green",
                         "index": 1
                       }
@@ -960,7 +960,7 @@
                         "index": 0
                       },
                       "1": {
-                        "text": "Çalışıyor",
+                        "text": "ÇALIŞIYOR",
                         "color": "green",
                         "index": 1
                       }
@@ -1298,8 +1298,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Komut dağılımı (Top 10)",
-      "description": "",
+      "title": "Komut dağılımı — seçili instance'ların toplamı (en yoğun 10)",
+      "description": "Seçili zaman aralığının tamamında en yoğun 10 komut; liste aralık boyunca sabit kalır. Tek instance'ın dağılımı için Instance değişkeninden seçim yapın. (Prometheus 2.33+ gerekir: @ end())",
       "id": 6,
       "datasource": {
         "type": "prometheus",
@@ -1317,7 +1317,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "topk(10, sum by (command) (rate(mysql_global_status_commands_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "sum by (command) (rate(mysql_global_status_commands_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])) and on (command) topk(10, sum by (command) (increase(mysql_global_status_commands_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__range] @ end())))",
           "legendFormat": "{{command}}",
           "refId": "A",
           "range": true,
@@ -1493,8 +1493,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Yavaş sorgu ve bağlantı hataları / sn",
-      "description": "",
+      "title": "Yavaş sorgu, bağlantı hataları ve yeni thread / sn",
+      "description": "aborted_connects: başarısız giriş/bağlantı (yetki, max_connections). aborted_clients: düzgün kapatılmayan bağlantı. Yeni thread bir hata değildir: sürekli yüksekse thread_cache_size yetersizdir.",
       "id": 8,
       "datasource": {
         "type": "prometheus",
@@ -2152,7 +2152,7 @@
     {
       "type": "timeseries",
       "title": "Satır kilidi beklemeleri",
-      "description": "",
+      "description": "Sol eksen: bekleme/sn. Sağ eksen: bekleme başına ortalama süre (ms).",
       "id": 16,
       "datasource": {
         "type": "prometheus",
@@ -2182,7 +2182,7 @@
             "uid": "${datasource}"
           },
           "expr": "sum by (host) (rate(mysql_global_status_innodb_row_lock_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])), 0.0001)",
-          "legendFormat": "{{host}} ort. ms",
+          "legendFormat": "{{host}} ort. bekleme (ms)",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2190,7 +2190,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "ops",
           "min": null,
           "max": null,
           "custom": {
@@ -2222,7 +2222,34 @@
             "mode": "palette-classic"
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*\\(ms\\)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -2822,7 +2849,7 @@
                   "index": 0
                 },
                 "1": {
-                  "text": "Çalışıyor",
+                  "text": "ÇALIŞIYOR",
                   "color": "green",
                   "index": 1
                 }
@@ -3332,7 +3359,7 @@
     {
       "type": "table",
       "title": "Fragmentasyon: en çok boş alanı olan 25 tablo",
-      "description": "100 MB üzeri boş alanı olan tablolar. Yüksek oran: silinen verinin alanı geri verilmemiş; bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı.",
+      "description": "100 MB üzeri boş alanı olan tablolar. Yüksek oran: silinen verinin alanı geri verilmemiş; bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı. DİKKAT: innodb_file_per_table=OFF ise ya da tablo ortak/genel tablespace'teyse data_free tablonun değil tüm tablespace'in boş alanıdır; aynı değeri gösteren çok sayıda tablo sahte adaydır, OPTIMIZE alanı geri vermez.",
       "id": 28,
       "datasource": {
         "type": "prometheus",
@@ -5572,7 +5599,7 @@
     {
       "type": "state-timeline",
       "title": "Servis durumu zaman çizelgesi",
-      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.",
+      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.",
       "id": 47,
       "datasource": {
         "type": "prometheus",
@@ -6566,7 +6593,7 @@
     {
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
-      "description": "PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.",
+      "description": "MySQL tek süreçtir (mysqld): süreç sayısı 1 olmalı. Her bağlantı bir thread'dir; thread sayısındaki ani artış bağlantı fırtınasıdır.",
       "id": 56,
       "datasource": {
         "type": "prometheus",

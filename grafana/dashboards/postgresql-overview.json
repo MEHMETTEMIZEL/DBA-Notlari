@@ -6162,7 +6162,7 @@
     {
       "type": "state-timeline",
       "title": "Servis durumu zaman çizelgesi",
-      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.",
+      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.",
       "id": 72,
       "datasource": {
         "type": "prometheus",
@@ -7156,7 +7156,7 @@
     {
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
-      "description": "PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.",
+      "description": "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı. Ani artış bağlantı fırtınasıdır.",
       "id": 81,
       "datasource": {
         "type": "prometheus",

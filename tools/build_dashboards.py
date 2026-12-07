@@ -45,7 +45,7 @@ def vmap(mapping):
 
 
 UP_MAP = vmap({0: ("DOWN", "red"), 1: ("UP", "green")})
-RUN_MAP = vmap({0: ("DURDU", "red"), 1: ("Çalışıyor", "green")})
+RUN_MAP = vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")})
 ACTIVE_MAP = vmap({0: ("PASİF", "red"), 1: ("AKTİF", "green")})
 TH_UP = steps(("red", None), ("green", 1))
 TH_PCT = steps(("green", None), ("orange", 70), ("red", 85))
@@ -367,7 +367,7 @@ def sd(metric, matchers, fn="%s"):
     return "(%s or %s)" % (by_host, by_inst)
 
 
-def service_rows(b, unit_re, proc_re):
+def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya iş yükü fırtınası."):
     units = unit_re + "|.*exporter.*"
     UN = 'name=~"' + units + '"'
     ACTIVE = "max by (host, name) (%s or %s)" % (sd("systemd_unit_state", UN + ', state="active"'),
@@ -393,7 +393,7 @@ def service_rows(b, unit_re, proc_re):
     b.timeline("Servis durumu zaman çizelgesi", ACTIVE, "{{host}} · {{name}}", h=10,
                mappings=vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), th=TH_UP,
                desc="Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. "
-                    "Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.")
+                    "Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.")
     b.table("Servis tablosu",
             [(ACTIVE, "Durum"),
              ("time() - " + START, "Çalışma süresi"),
@@ -432,7 +432,7 @@ def service_rows(b, unit_re, proc_re):
     b.ts("Süreç ve thread sayısı",
          [("sum by (host, groupname) (namedprocess_namegroup_num_procs" + P + ")", "{{host}} {{groupname}} süreç"),
           ("sum by (host, groupname) (namedprocess_namegroup_num_threads" + P + ")", "{{host}} {{groupname}} thread")],
-         w=8, desc="PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.")
+         w=8, desc=proc_desc)
     b.ts("Açık dosya limiti doluluğu (%)", [("100 * max by (host, groupname) (namedprocess_namegroup_worst_fd_ratio" + P + ")", "{{host}} {{groupname}}")],
          unit="percent", w=8, maxv=100, th=steps(("green", None), ("red", 80)),
          desc="ulimit -n doluluğu. %80 üzeri 'too many open files' riski.")
@@ -627,7 +627,8 @@ def postgresql():
     patroni_rows(b)
     haproxy_rows(b)
     os_rows(b)
-    service_rows(b, "postgres.*|postgresql.*|patroni.*|pgbouncer.*", "postgres.*|patroni.*|pgbouncer.*")
+    service_rows(b, "postgres.*|postgresql.*|patroni.*|pgbouncer.*", "postgres.*|patroni.*|pgbouncer.*",
+                 "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı. Ani artış bağlantı fırtınasıdır.")
     return b
 
 
@@ -687,19 +688,25 @@ def mysql():
             desc="Detaylı öneri için: mysql/advisor/mysql_config_advisor.py")
 
     b.row("Sorgu Trafiği ve Bağlantılar")
-    b.ts("Komut dağılımı (Top 10)",
-         [("topk(10, sum by (command) (rate(mysql_global_status_commands_total{@T}[RATE])))", "{{command}}")], unit="ops", w=8)
+    b.ts("Komut dağılımı — seçili instance'ların toplamı (en yoğun 10)",
+         [("sum by (command) (rate(mysql_global_status_commands_total{@T}[RATE]))"
+           " and on (command) topk(10, sum by (command) (increase(mysql_global_status_commands_total{@T}[$__range] @ end())))",
+           "{{command}}")], unit="ops", w=8,
+         desc="Seçili zaman aralığının tamamında en yoğun 10 komut; liste aralık boyunca sabit kalır. "
+              "Tek instance'ın dağılımı için Instance değişkeninden seçim yapın. (Prometheus 2.33+ gerekir: @ end())")
     b.ts("Bağlantılar",
          [("max by (host) (mysql_global_status_threads_connected{@T})", "{{host}} bağlı"),
           ("max by (host) (mysql_global_status_threads_running{@T})", "{{host}} çalışan"),
           ("max by (host) (mysql_global_status_threads_cached{@T})", "{{host}} cache'te"),
           ("max by (host) (mysql_global_variables_max_connections{@T})", "{{host}} max_connections")], w=8)
-    b.ts("Yavaş sorgu ve bağlantı hataları / sn",
+    b.ts("Yavaş sorgu, bağlantı hataları ve yeni thread / sn",
          [("sum by (host) (rate(mysql_global_status_slow_queries{@T}[RATE]))", "{{host}} yavaş sorgu"),
           ("sum by (host) (rate(mysql_global_status_aborted_connects{@T}[RATE]))", "{{host}} aborted_connects"),
           ("sum by (host) (rate(mysql_global_status_aborted_clients{@T}[RATE]))", "{{host}} aborted_clients"),
           ("sum by (host) (rate(mysql_global_status_threads_created{@T}[RATE]))", "{{host}} yeni thread")],
-         unit="ops", w=8)
+         unit="ops", w=8,
+         desc="aborted_connects: başarısız giriş/bağlantı (yetki, max_connections). aborted_clients: düzgün kapatılmayan bağlantı. "
+              "Yeni thread bir hata değildir: sürekli yüksekse thread_cache_size yetersizdir.")
     b.ts("Tam tarama göstergeleri",
          [("sum by (host) (rate(mysql_global_status_select_scan{@T}[RATE]))", "{{host}} select_scan (tam tablo)"),
           ("sum by (host) (rate(mysql_global_status_select_full_join{@T}[RATE]))", "{{host}} select_full_join (index'siz join)"),
@@ -725,8 +732,12 @@ def mysql():
          unit="ops", w=8, th=TH_ZERO_BAD, desc="> 0: boş sayfa beklendi; buffer pool küçük veya flush yetişmiyor.")
     b.ts("Satır kilidi beklemeleri",
          [("sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{@T}[RATE]))", "{{host}} bekleme/sn"),
-          ("sum by (host) (rate(mysql_global_status_innodb_row_lock_time{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{@T}[RATE])), 0.0001)", "{{host}} ort. ms")],
-         w=8)
+          ("sum by (host) (rate(mysql_global_status_innodb_row_lock_time{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{@T}[RATE])), 0.0001)", "{{host}} ort. bekleme (ms)")],
+         unit="ops", w=8, desc="Sol eksen: bekleme/sn. Sağ eksen: bekleme başına ortalama süre (ms).")
+    b.panels[-1]["fieldConfig"]["overrides"].append(
+        {"matcher": {"id": "byRegexp", "options": ".*\(ms\)$"},
+         "properties": [{"id": "unit", "value": "ms"}, {"id": "custom.axisPlacement", "value": "right"},
+                        {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]})
     b.ts("Redo log yazma hızı",
          [("sum by (host) (rate(mysql_global_status_innodb_os_log_written{@T}[RATE]))", "{{host}}")], unit="Bps", w=8,
          desc="Saatlik toplam, redo kapasitesinden büyükse checkpoint baskısı oluşur.")
@@ -786,10 +797,13 @@ def mysql():
                   "Veri": {"unit": "bytes"},
                   "Boş oranı %": {"unit": "percent", "decimals": 0, "th": steps(("green", None), ("orange", 20), ("red", 50))}},
             desc="100 MB üzeri boş alanı olan tablolar. Yüksek oran: silinen verinin alanı geri verilmemiş; "
-                 "bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı.")
+                 "bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı. "
+                 "DİKKAT: innodb_file_per_table=OFF ise ya da tablo ortak/genel tablespace'teyse data_free tablonun değil "
+                 "tüm tablespace'in boş alanıdır; aynı değeri gösteren çok sayıda tablo sahte adaydır, OPTIMIZE alanı geri vermez.")
 
     os_rows(b)
-    service_rows(b, "mysql.*|mysqld.*|mariadb.*", "mysqld.*|mariadbd.*")
+    service_rows(b, "mysql.*|mysqld.*|mariadb.*", "mysqld.*|mariadbd.*",
+                 "MySQL tek süreçtir (mysqld): süreç sayısı 1 olmalı. Her bağlantı bir thread'dir; thread sayısındaki ani artış bağlantı fırtınasıdır.")
     return b
 
 
