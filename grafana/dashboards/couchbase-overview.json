@@ -1,26 +1,51 @@
 {
   "id": null,
   "uid": "dba-couchbase-overview",
-  "title": "Couchbase 7.6 - Genel Bakış (DBA)",
+  "title": "Couchbase 7.6 - Detaylı (DBA)",
   "tags": [
     "couchbase",
     "dba-toolkit"
   ],
-  "description": "Couchbase Server 7.6 yerleşik Prometheus metrikleriyle küme, bucket, XDCR, Query ve Index görünümü.",
+  "description": "Couchbase Server yerleşik Prometheus metrikleri + node/systemd/process exporter. Değişkenler: job → cluster → instance → host → database (bucket).",
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,
   "version": 1,
   "timezone": "browser",
-  "refresh": "30s",
+  "refresh": "1m",
   "time": {
     "from": "now-6h",
     "to": "now"
   },
+  "liveNow": false,
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
   },
-  "links": [],
+  "links": [
+    {
+      "title": "DBA Dashboard'ları",
+      "type": "dashboards",
+      "tags": [
+        "dba-toolkit"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -37,15 +62,19 @@
         "multi": false
       },
       {
-        "name": "instance",
-        "label": "Node",
+        "name": "job",
+        "label": "Job",
         "type": "query",
         "datasource": {
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "query": "label_values(sys_mem_total, instance)",
-        "definition": "label_values(sys_mem_total, instance)",
+        "query": {
+          "query": "label_values(sys_mem_total, job)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(sys_mem_total, job)",
         "regex": "",
         "refresh": 2,
         "sort": 1,
@@ -65,15 +94,115 @@
         "options": []
       },
       {
-        "name": "bucket",
-        "label": "Bucket",
+        "name": "cluster",
+        "label": "Cluster",
         "type": "query",
         "datasource": {
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "query": "label_values(kv_curr_items{instance=~\"$instance\"}, bucket)",
-        "definition": "label_values(kv_curr_items{instance=~\"$instance\"}, bucket)",
+        "query": {
+          "query": "label_values(sys_mem_total{job=~\"$job\"}, cluster)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(sys_mem_total{job=~\"$job\"}, cluster)",
+        "regex": "",
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(sys_mem_total{job=~\"$job\", cluster=~\"$cluster\"}, instance)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(sys_mem_total{job=~\"$job\", cluster=~\"$cluster\"}, instance)",
+        "regex": "",
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(sys_mem_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}, host)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(sys_mem_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}, host)",
+        "regex": "",
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "database",
+        "label": "Database",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(kv_curr_items{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}, bucket)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery",
+          "qryType": 1
+        },
+        "definition": "label_values(kv_curr_items{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}, bucket)",
         "regex": "",
         "refresh": 2,
         "sort": 1,
@@ -110,8 +239,8 @@
     },
     {
       "type": "stat",
-      "title": "Raporlayan Node",
-      "description": "Prometheus'a metrik gönderen node sayısı. Beklenenden azsa node veya scrape sorunu var.",
+      "title": "Raporlayan node",
+      "description": "",
       "id": 2,
       "datasource": {
         "type": "prometheus",
@@ -129,7 +258,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "count(sys_mem_total{instance=~\"$instance\"})",
+          "expr": "count(sys_mem_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true,
@@ -165,16 +294,17 @@
           "values": false
         },
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "stat",
       "title": "Rebalance",
-      "description": "Sadece orchestrator node bu metriği raporlar.",
+      "description": "",
       "id": 3,
       "datasource": {
         "type": "prometheus",
@@ -182,7 +312,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 3,
         "x": 3,
         "y": 1
       },
@@ -192,7 +322,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(cm_rebalance_in_progress)",
+          "expr": "max(cm_rebalance_in_progress{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true,
@@ -248,15 +378,16 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "stat",
-      "title": "CPU (en yüksek node)",
+      "title": "CPU (node)",
       "description": "",
       "id": 4,
       "datasource": {
@@ -265,8 +396,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 7,
+        "w": 6,
+        "x": 6,
         "y": 1
       },
       "targets": [
@@ -275,8 +406,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(sys_cpu_utilization_rate{instance=~\"$instance\"})",
-          "legendFormat": "",
+          "expr": "sys_cpu_utilization_rate{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
+          "legendFormat": "{{host}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -322,12 +453,13 @@
         "graphMode": "area",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "stat",
-      "title": "Boş RAM (en düşük node)",
+      "title": "Boş RAM (node)",
       "description": "",
       "id": 5,
       "datasource": {
@@ -336,8 +468,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 11,
+        "w": 6,
+        "x": 12,
         "y": 1
       },
       "targets": [
@@ -346,8 +478,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "min(100 * sys_mem_actual_free{instance=~\"$instance\"} / sys_mem_total{instance=~\"$instance\"})",
-          "legendFormat": "",
+          "expr": "100 * sys_mem_actual_free{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} / sys_mem_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
+          "legendFormat": "{{host}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -393,13 +525,14 @@
         "graphMode": "area",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "stat",
-      "title": "Temp OOM (son 5 dk)",
-      "description": "0 olmalı. Artıyorsa bucket memory quota yetersiz; istemciler TMPFAIL alıyor.",
+      "title": "Temp OOM (5 dk)",
+      "description": "",
       "id": 6,
       "datasource": {
         "type": "prometheus",
@@ -408,7 +541,7 @@
       "gridPos": {
         "h": 4,
         "w": 3,
-        "x": 15,
+        "x": 18,
         "y": 1
       },
       "targets": [
@@ -417,7 +550,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(kv_ep_tmp_oom_errors{instance=~\"$instance\", bucket=~\"$bucket\"}[5m]))",
+          "expr": "sum(increase(kv_ep_tmp_oom_errors{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[5m]))",
           "legendFormat": "",
           "refId": "A",
           "range": true,
@@ -457,88 +590,18 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "stat",
-      "title": "Disk Yazma Kuyruğu",
-      "description": "Diske yazılmayı bekleyen item sayısı. Sürekli artıyorsa disk I/O yetişmiyor.",
+      "title": "XDCR bekleyen",
+      "description": "",
       "id": 7,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 18,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum(kv_ep_queue_size{instance=~\"$instance\", bucket=~\"$bucket\"}) + sum(kv_ep_flusher_todo{instance=~\"$instance\", bucket=~\"$bucket\"})",
-          "legendFormat": "",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 100000
-              },
-              {
-                "color": "red",
-                "value": 1000000
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "XDCR Bekleyen Değişiklik",
-      "description": "Hedef kümeye henüz gönderilmemiş mutasyon sayısı.",
-      "id": 8,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -555,7 +618,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(xdcr_changes_left_total{instance=~\"$instance\"})",
+          "expr": "sum(xdcr_changes_left_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
           "legendFormat": "",
           "refId": "A",
           "range": true,
@@ -602,14 +665,15 @@
         "graphMode": "area",
         "textMode": "auto",
         "justifyMode": "auto",
-        "orientation": "auto"
+        "orientation": "auto",
+        "wideLayout": true
       }
     },
     {
       "type": "row",
       "title": "Bucket Performansı",
       "collapsed": false,
-      "id": 9,
+      "id": 8,
       "panels": [],
       "gridPos": {
         "h": 1,
@@ -620,16 +684,16 @@
     },
     {
       "type": "timeseries",
-      "title": "İşlem / sn (Bucket Bazında)",
+      "title": "İşlem / sn (bucket)",
       "description": "",
-      "id": 10,
+      "id": 9,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
         "y": 6
       },
@@ -639,7 +703,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (bucket) (rate(kv_ops{instance=~\"$instance\", bucket=~\"$bucket\"}[$__rate_interval]))",
+          "expr": "sum by (bucket) (rate(kv_ops{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[$__rate_interval]))",
           "legendFormat": "{{bucket}}",
           "refId": "A",
           "range": true,
@@ -653,10 +717,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -686,7 +752,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -698,17 +765,17 @@
     },
     {
       "type": "timeseries",
-      "title": "Bellek Kullanımı (Quota %)",
-      "description": "Kullanım high water mark'a ulaşınca ejection başlar; quota'ya yaklaşınca Temp OOM görülür.",
-      "id": 11,
+      "title": "İşlem türleri / sn",
+      "description": "",
+      "id": 10,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 8,
+        "x": 8,
         "y": 6
       },
       "targets": [
@@ -717,7 +784,88 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * sum by (bucket) (kv_mem_used_bytes{instance=~\"$instance\", bucket=~\"$bucket\"}) / sum by (bucket) (kv_ep_max_size{instance=~\"$instance\", bucket=~\"$bucket\"})",
+          "expr": "sum by (op) (rate(kv_ops{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[$__rate_interval]))",
+          "legendFormat": "{{op}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Bellek kullanımı (quota %)",
+      "description": "",
+      "id": 11,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * sum by (bucket) (kv_mem_used_bytes{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}) / sum by (bucket) (kv_ep_max_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"})",
           "legendFormat": "{{bucket}} kullanım",
           "refId": "A",
           "range": true,
@@ -728,7 +876,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * sum by (bucket) (kv_ep_mem_high_wat{instance=~\"$instance\", bucket=~\"$bucket\"}) / sum by (bucket) (kv_ep_max_size{instance=~\"$instance\", bucket=~\"$bucket\"})",
+          "expr": "100 * sum by (bucket) (kv_ep_mem_high_wat{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}) / sum by (bucket) (kv_ep_max_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"})",
           "legendFormat": "{{bucket}} high water",
           "refId": "B",
           "range": true,
@@ -742,10 +890,12 @@
           "max": 100,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -775,7 +925,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -787,8 +938,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Active Resident Ratio",
-      "description": "Aktif item'ların bellekte tutulma oranı. Düşükse okumalar diske gider. 'No data' ise Explore'da 'resident' araması yapıp metrik adını kontrol edin.",
+      "title": "Active resident ratio",
+      "description": "",
       "id": 12,
       "datasource": {
         "type": "prometheus",
@@ -806,7 +957,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "avg by (bucket) (kv_vb_perc_mem_resident_ratio{instance=~\"$instance\", bucket=~\"$bucket\", state=\"active\"})",
+          "expr": "avg by (bucket) (kv_vb_perc_mem_resident_ratio{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\", state=\"active\"})",
           "legendFormat": "{{bucket}}",
           "refId": "A",
           "range": true,
@@ -820,10 +971,12 @@
           "max": 100,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -861,7 +1014,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -873,8 +1027,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Cache Miss Oranı",
-      "description": "Bulunamayan key okumaları (get miss). Uygulama mantığına göre normal değeri farklıdır; ani değişime bakın.",
+      "title": "Cache miss oranı",
+      "description": "",
       "id": 13,
       "datasource": {
         "type": "prometheus",
@@ -892,7 +1046,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * sum by (bucket) (rate(kv_ops{instance=~\"$instance\", bucket=~\"$bucket\", op=\"get\", result=\"miss\"}[$__rate_interval])) / clamp_min(sum by (bucket) (rate(kv_ops{instance=~\"$instance\", bucket=~\"$bucket\", op=\"get\"}[$__rate_interval])), 0.0001)",
+          "expr": "100 * sum by (bucket) (rate(kv_ops{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\", op=\"get\", result=\"miss\"}[$__rate_interval])) / clamp_min(sum by (bucket) (rate(kv_ops{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\", op=\"get\"}[$__rate_interval])), 0.0001)",
           "legendFormat": "{{bucket}}",
           "refId": "A",
           "range": true,
@@ -906,96 +1060,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 5
-              },
-              {
-                "color": "red",
-                "value": 20
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Disk Yazma Kuyruğu (Bucket Bazında)",
-      "description": "",
-      "id": 14,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 14
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (bucket) (kv_ep_queue_size{instance=~\"$instance\", bucket=~\"$bucket\"}) + sum by (bucket) (kv_ep_flusher_todo{instance=~\"$instance\", bucket=~\"$bucket\"})",
-          "legendFormat": "{{bucket}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": null,
-          "max": null,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1025,7 +1095,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1037,7 +1108,88 @@
     },
     {
       "type": "timeseries",
-      "title": "Item Sayısı",
+      "title": "Diskten getirilen (bg fetch) / sn",
+      "description": "Bellekte olmayıp diskten okunan item'lar. Resident ratio düştükçe artar.",
+      "id": 14,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (bucket) (rate(kv_ep_bg_fetched{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[$__rate_interval]))",
+          "legendFormat": "{{bucket}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk yazma kuyruğu",
       "description": "",
       "id": 15,
       "datasource": {
@@ -1056,7 +1208,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (bucket) (kv_curr_items{instance=~\"$instance\", bucket=~\"$bucket\"})",
+          "expr": "sum by (bucket) (kv_ep_queue_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}) + sum by (bucket) (kv_ep_flusher_todo{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"})",
           "legendFormat": "{{bucket}}",
           "refId": "A",
           "range": true,
@@ -1070,10 +1222,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1103,7 +1257,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1115,8 +1270,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Ejection / sn",
-      "description": "Bellek baskısı nedeniyle bellekten çıkarılan değerler.",
+      "title": "Ejection ve Temp OOM / sn",
+      "description": "",
       "id": 16,
       "datasource": {
         "type": "prometheus",
@@ -1134,9 +1289,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (bucket) (rate(kv_ep_num_value_ejects{instance=~\"$instance\", bucket=~\"$bucket\"}[$__rate_interval]))",
-          "legendFormat": "{{bucket}}",
+          "expr": "sum by (bucket) (rate(kv_ep_num_value_ejects{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[$__rate_interval]))",
+          "legendFormat": "{{bucket}} ejection",
           "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (bucket) (rate(kv_ep_tmp_oom_errors{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"}[$__rate_interval]))",
+          "legendFormat": "{{bucket}} temp OOM",
+          "refId": "B",
           "range": true,
           "instant": false
         }
@@ -1148,10 +1314,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1181,7 +1349,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1193,7 +1362,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Temp OOM / sn",
+      "title": "Item sayısı",
       "description": "",
       "id": 17,
       "datasource": {
@@ -1212,7 +1381,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (bucket) (rate(kv_ep_tmp_oom_errors{instance=~\"$instance\", bucket=~\"$bucket\"}[$__rate_interval]))",
+          "expr": "sum by (bucket) (kv_curr_items{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"})",
           "legendFormat": "{{bucket}}",
           "refId": "A",
           "range": true,
@@ -1221,97 +1390,17 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
+          "unit": "short",
           "min": null,
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 0.001
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Bucket Disk Boyutu",
-      "description": "Fragmantasyon nedeniyle büyüyorsa compaction ayarlarını kontrol edin.",
-      "id": 18,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 30
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (bucket) (couch_docs_actual_disk_size{instance=~\"$instance\", bucket=~\"$bucket\"})",
-          "legendFormat": "{{bucket}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": null,
-          "max": null,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1341,7 +1430,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1353,7 +1443,88 @@
     },
     {
       "type": "timeseries",
-      "title": "KV Bağlantıları",
+      "title": "Bucket disk boyutu",
+      "description": "",
+      "id": 18,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 30
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (bucket) (couch_docs_actual_disk_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", bucket=~\"$database\"})",
+          "legendFormat": "{{bucket}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "KV bağlantıları",
       "description": "",
       "id": 19,
       "datasource": {
@@ -1372,8 +1543,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (instance) (kv_curr_connections{instance=~\"$instance\"})",
-          "legendFormat": "{{instance}}",
+          "expr": "max by (host) (kv_curr_connections{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "{{host}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1386,10 +1557,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1419,7 +1592,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1431,7 +1605,7 @@
     },
     {
       "type": "row",
-      "title": "Node Kaynakları",
+      "title": "XDCR, Query, Index",
       "collapsed": false,
       "id": 20,
       "panels": [],
@@ -1444,8 +1618,8 @@
     },
     {
       "type": "timeseries",
-      "title": "CPU Kullanımı",
-      "description": "7.6'da deprecated ama hâlâ yayınlanıyor; 8.0 geçişinde sys_cpu_host_seconds_total'a geçilmeli.",
+      "title": "XDCR bekleyen değişiklikler",
+      "description": "",
       "id": 21,
       "datasource": {
         "type": "prometheus",
@@ -1453,7 +1627,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
         "y": 39
       },
@@ -1463,195 +1637,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sys_cpu_utilization_rate{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": null,
-          "max": 100,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 85
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Kullanılabilir RAM",
-      "description": "",
-      "id": 22,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 39
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sys_mem_actual_free{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} boş",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sys_mem_total{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} toplam",
-          "refId": "B",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": null,
-          "max": null,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "row",
-      "title": "XDCR",
-      "collapsed": false,
-      "id": 23,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 47
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "XDCR Bekleyen Değişiklikler",
-      "description": "Replikasyon başına bekleyen mutasyon. Sürekli artış: hedef küme/ağ yetişemiyor veya replikasyon durmuş.",
-      "id": 24,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 48
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "xdcr_changes_left_total{instance=~\"$instance\"}",
+          "expr": "xdcr_changes_left_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": true,
@@ -1665,10 +1651,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1698,7 +1686,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1709,32 +1698,19 @@
       }
     },
     {
-      "type": "row",
-      "title": "Query ve Index",
-      "collapsed": false,
-      "id": 25,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 56
-      }
-    },
-    {
       "type": "timeseries",
-      "title": "N1QL İstek / sn",
+      "title": "N1QL istek / sn",
       "description": "",
-      "id": 26,
+      "id": 22,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 0,
-        "y": 57
+        "w": 8,
+        "x": 8,
+        "y": 39
       },
       "targets": [
         {
@@ -1742,7 +1718,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(n1ql_requests{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum(rate(n1ql_requests{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "toplam",
           "refId": "A",
           "range": true,
@@ -1753,9 +1729,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(n1ql_requests_1000ms{instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "> 1 sn süren",
+          "expr": "sum(rate(n1ql_requests_1000ms{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "> 1 sn",
           "refId": "B",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(rate(n1ql_requests_5000ms{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "> 5 sn",
+          "refId": "C",
           "range": true,
           "instant": false
         }
@@ -1767,10 +1754,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1800,7 +1789,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1812,18 +1802,18 @@
     },
     {
       "type": "timeseries",
-      "title": "Ortalama Sorgu Süresi",
-      "description": "n1ql_request_time nanosaniye cinsinden sayaçtır.",
-      "id": 27,
+      "title": "Ortalama sorgu süresi",
+      "description": "",
+      "id": 23,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 6,
-        "y": 57
+        "w": 8,
+        "x": 16,
+        "y": 39
       },
       "targets": [
         {
@@ -1831,7 +1821,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(n1ql_request_time{instance=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(n1ql_requests{instance=~\"$instance\"}[$__rate_interval])), 0.0001) / 1e9",
+          "expr": "sum(rate(n1ql_request_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])) / clamp_min(sum(rate(n1ql_requests{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])), 0.0001) / 1e9",
           "legendFormat": "ortalama",
           "refId": "A",
           "range": true,
@@ -1845,10 +1835,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1878,7 +1870,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1890,18 +1883,18 @@
     },
     {
       "type": "timeseries",
-      "title": "Index Bellek Kullanımı (%)",
+      "title": "Index bellek kullanımı (%)",
       "description": "",
-      "id": 28,
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 12,
-        "y": 57
+        "w": 12,
+        "x": 0,
+        "y": 47
       },
       "targets": [
         {
@@ -1909,8 +1902,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (instance) (index_memory_used_total{instance=~\"$instance\"}) / max by (instance) (index_memory_quota{instance=~\"$instance\"})",
-          "legendFormat": "{{instance}}",
+          "expr": "100 * max by (host) (index_memory_used_total{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}) / max by (host) (index_memory_quota{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "{{host}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1923,10 +1916,12 @@
           "max": 100,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1964,7 +1959,8 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
           ],
           "showLegend": true
         },
@@ -1976,18 +1972,18 @@
     },
     {
       "type": "timeseries",
-      "title": "Index Bekleyen Mutasyon",
-      "description": "Index'lerin henüz işlemediği değişiklikler. Artıyorsa sorgular güncel olmayan sonuç döner (scan_consistency).",
-      "id": 29,
+      "title": "Index bekleyen mutasyon",
+      "description": "",
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
-        "x": 18,
-        "y": 57
+        "w": 12,
+        "x": 12,
+        "y": 47
       },
       "targets": [
         {
@@ -1995,8 +1991,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance) (index_num_docs_pending{instance=~\"$instance\"})",
-          "legendFormat": "{{instance}}",
+          "expr": "sum by (host) (index_num_docs_pending{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "{{host}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2009,10 +2005,12 @@
           "max": null,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -2042,7 +2040,1794 @@
           "placement": "bottom",
           "calcs": [
             "lastNotNull",
-            "max"
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "İşletim Sistemi (node exporter / windows exporter) — host bazında",
+      "collapsed": false,
+      "id": 26,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 55
+      }
+    },
+    {
+      "type": "stat",
+      "title": "CPU kullanımı",
+      "description": "Host'un toplam CPU kullanımı. Sürekli %85 üzeri: sorgu yükü, eksik index veya paralel işler.",
+      "id": 27,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (1 - avg by (host) (rate(node_cpu_seconds_total{host=~\"$host\", mode=\"idle\"}[$__rate_interval]))) or 100 * (1 - avg by (host) (rate(windows_cpu_time_total{host=~\"$host\", mode=\"idle\"}[$__rate_interval])))",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": null,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "RAM kullanımı",
+      "description": "Kullanılabilir (available) belleğe göre. DB sunucularında page cache dolu olması normaldir; asıl risk swap ve OOM'dur.",
+      "id": 28,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes{host=~\"$host\"} / node_memory_MemTotal_bytes{host=~\"$host\"}) or 100 * (1 - windows_os_physical_memory_free_bytes{host=~\"$host\"} / windows_cs_physical_memory_bytes{host=~\"$host\"})",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": null,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 85
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Swap kullanımı",
+      "description": "DB sunucusunda swap kullanımı gecikme sıçramalarına yol açar. vm.swappiness=1 önerilir.",
+      "id": 29,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "node_memory_SwapTotal_bytes{host=~\"$host\"} - node_memory_SwapFree_bytes{host=~\"$host\"}",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": null,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 268435456
+              },
+              {
+                "color": "red",
+                "value": 1073741824
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Load / çekirdek",
+      "description": "5 dakikalık load ortalamasının çekirdek sayısına oranı. 1 üzeri: kuyrukta bekleyen iş var (CPU veya I/O).",
+      "id": 30,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "node_load5{host=~\"$host\"} / count by (host) (node_cpu_seconds_total{host=~\"$host\", mode=\"idle\"})",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Host uptime",
+      "description": "",
+      "id": 31,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "time() - node_boot_time_seconds{host=~\"$host\"}",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": null,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3600
+              },
+              {
+                "color": "green",
+                "value": 86400
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU kullanımı (mod bazında)",
+      "description": "iowait yüksekse disk yetişmiyor; system yüksekse çekirdek/bağlam değişimi; steal yüksekse sanallaştırma katmanında kaynak çekişmesi.",
+      "id": 32,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 60
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * sum by (host, mode) (rate(node_cpu_seconds_total{host=~\"$host\", mode!=\"idle\"}[$__rate_interval])) / on (host) group_left count by (host) (node_cpu_seconds_total{host=~\"$host\", mode=\"idle\"})",
+          "legendFormat": "{{host}} {{mode}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": null,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Bellek",
+      "description": "",
+      "id": 33,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 60
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "node_memory_MemTotal_bytes{host=~\"$host\"} - node_memory_MemAvailable_bytes{host=~\"$host\"}",
+          "legendFormat": "{{host}} kullanılan",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "node_memory_Cached_bytes{host=~\"$host\"} + node_memory_Buffers_bytes{host=~\"$host\"}",
+          "legendFormat": "{{host}} page cache",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "node_memory_MemTotal_bytes{host=~\"$host\"}",
+          "legendFormat": "{{host}} toplam",
+          "refId": "C",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Disk doluluğu (mount point)",
+      "description": "Veri, WAL/binlog ve log dizinlerinin bulunduğu mount point'ler %80'i geçmeden müdahale edin.",
+      "id": 34,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 68
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (1 - node_filesystem_avail_bytes{host=~\"$host\", fstype!~\"tmpfs|overlay|squashfs|devtmpfs|nsfs|ramfs|autofs\"} / node_filesystem_size_bytes{host=~\"$host\", fstype!~\"tmpfs|overlay|squashfs|devtmpfs|nsfs|ramfs|autofs\"}) or 100 * (1 - windows_logical_disk_free_bytes{host=~\"$host\", volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{host=~\"$host\", volume!~\"HarddiskVolume.*\"})",
+          "legendFormat": "{{host}} {{mountpoint}}{{volume}}",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk doluluk tahmini (24 saat sonra boş alan)",
+      "description": "Son 6 saatin eğilimine göre 24 saat sonraki boş alan. Sıfırın altına inen çizgi = disk dolacak.",
+      "id": 35,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 68
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "predict_linear(node_filesystem_avail_bytes{host=~\"$host\", fstype!~\"tmpfs|overlay|squashfs|devtmpfs|nsfs|ramfs|autofs\"}[6h], 86400)",
+          "legendFormat": "{{host}} {{mountpoint}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk meşguliyeti (%util)",
+      "description": "Diskin zamanın yüzde kaçında meşgul olduğu. SSD/SAN'da %100 her zaman doygunluk demek değildir; gecikmeyle birlikte okuyun.",
+      "id": 36,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 68
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * rate(node_disk_io_time_seconds_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": null,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk gecikmesi (ortalama, ms)",
+      "description": "Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.",
+      "id": 37,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 77
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "1000 * rate(node_disk_read_time_seconds_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval]) / clamp_min(rate(node_disk_reads_completed_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval]), 0.001)",
+          "legendFormat": "{{host}} {{device}} okuma",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "1000 * rate(node_disk_write_time_seconds_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval]) / clamp_min(rate(node_disk_writes_completed_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval]), 0.001)",
+          "legendFormat": "{{host}} {{device}} yazma",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk okuma / yazma (bayt/sn)",
+      "description": "",
+      "id": 38,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 77
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_disk_read_bytes_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} okuma",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_disk_written_bytes_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} yazma",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk IOPS",
+      "description": "",
+      "id": 39,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 77
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_disk_reads_completed_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} okuma",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_disk_writes_completed_total{host=~\"$host\", device!~\"loop.*|ram.*|sr.*|fd.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} yazma",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "iops",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ağ trafiği",
+      "description": "",
+      "id": 40,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 85
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_network_receive_bytes_total{host=~\"$host\", device!~\"lo|veth.*|docker.*|br-.*|virbr.*|cali.*|flannel.*|cni.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} gelen",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_network_transmit_bytes_total{host=~\"$host\", device!~\"lo|veth.*|docker.*|br-.*|virbr.*|cali.*|flannel.*|cni.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} giden",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ağ hataları ve TCP",
+      "description": "Listen overflow: bağlantı kuyruğu taşıyor (max_connections / backlog). Retransmit artışı: ağ sorunu.",
+      "id": 41,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 85
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_network_receive_errs_total{host=~\"$host\", device!~\"lo|veth.*|docker.*|br-.*|virbr.*|cali.*|flannel.*|cni.*\"}[$__rate_interval]) + rate(node_network_transmit_errs_total{host=~\"$host\", device!~\"lo|veth.*|docker.*|br-.*|virbr.*|cali.*|flannel.*|cni.*\"}[$__rate_interval])",
+          "legendFormat": "{{host}} {{device}} hata/sn",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_netstat_TcpExt_ListenOverflows{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "{{host}} listen overflow/sn",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(node_netstat_Tcp_RetransSegs{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "{{host}} retransmit/sn",
+          "refId": "C",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Servisler (systemd exporter / process exporter)",
+      "collapsed": false,
+      "id": 42,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 93
+      }
+    },
+    {
+      "type": "stat",
+      "title": "systemd servis durumu",
+      "description": "DB ile ilgili systemd servisleri. PASİF = servis çalışmıyor.",
+      "id": 43,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 94
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, name) (systemd_unit_state{host=~\"$host\", name=~\"couchbase.*\", state=\"active\"} or node_systemd_unit_state{host=~\"$host\", name=~\"couchbase.*\", state=\"active\"})",
+          "legendFormat": "{{host}} {{name}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": null,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "PASİF",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "AKTİF",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Başarısız (failed) unit sayısı",
+      "description": "Host'ta failed durumdaki tüm systemd unit'leri: systemctl --failed ile listeleyin. 'No data' = hiç yok.",
+      "id": 44,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 8,
+        "y": 94
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count by (host) ((systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1) or (node_systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1))",
+          "legendFormat": "{{host}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": null,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "wideLayout": true
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Servis restart sayısı (1 saat)",
+      "description": "systemd'nin servisi yeniden başlatması: çökme / OOM / health check hatası işareti.",
+      "id": 45,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 12,
+        "y": 94
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "increase(systemd_service_restart_total{host=~\"$host\", name=~\"couchbase.*\"}[1h])",
+          "legendFormat": "{{host}} {{name}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Süreç CPU (çekirdek)",
+      "description": "Süreç grubunun kullandığı çekirdek sayısı (1 = bir çekirdeğin tamamı).",
+      "id": 46,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 99
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, groupname) (rate(namedprocess_namegroup_cpu_seconds_total{host=~\"$host\", groupname=~\"beam.smp|memcached|indexer|cbq-engine|goxdcr|projector\"}[$__rate_interval]))",
+          "legendFormat": "{{host}} {{groupname}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Süreç bellek (RSS)",
+      "description": "",
+      "id": 47,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 99
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "namedprocess_namegroup_memory_bytes{host=~\"$host\", groupname=~\"beam.smp|memcached|indexer|cbq-engine|goxdcr|projector\", memtype=\"resident\"}",
+          "legendFormat": "{{host}} {{groupname}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Süreç sayısı / dosya tanıtıcı doluluğu",
+      "description": "fd %: süreçlerin açık dosya limiti (ulimit -n) doluluğu. %80 üzeri 'too many open files' riski.",
+      "id": 48,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 99
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "namedprocess_namegroup_num_procs{host=~\"$host\", groupname=~\"beam.smp|memcached|indexer|cbq-engine|goxdcr|projector\"}",
+          "legendFormat": "{{host}} {{groupname}} süreç",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * namedprocess_namegroup_worst_fd_ratio{host=~\"$host\", groupname=~\"beam.smp|memcached|indexer|cbq-engine|goxdcr|projector\"}",
+          "legendFormat": "{{host}} {{groupname}} fd %",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": null,
+          "max": null,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "lineInterpolation": "smooth",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
           ],
           "showLegend": true
         },

@@ -6,12 +6,26 @@ Kullanım:  python3 tools/build_dashboards.py
 
 JSON'ları elle düzenlemek yerine bu dosyayı düzenleyip yeniden üretin; böylece
 tüm dashboard'lar aynı yapıda ve tutarlı kalır.
+
+Label modeli (Prometheus target label'ları):
+  cluster, role (db|haproxy|...), env (prod|test|...), os (linux|windows),
+  db_type (postgres|mysql|mongodb|couchbase), exporter (postgres|node|systemd|process|...),
+  host (IP), instance (IP:port), job
+Dashboard değişken zinciri:  job -> cluster -> instance -> host -> database
+  * DB metrikleri  job/cluster/instance ile filtrelenir
+  * OS, systemd, process ve Patroni metrikleri host ile eşleşir (job'ları farklıdır)
+  * HAProxy metrikleri cluster + role="haproxy" ile eşleşir
 """
 import json
 import os
 
 DS = {"type": "prometheus", "uid": "${datasource}"}
 RATE = "$__rate_interval"
+SUBS_COMMON = {
+    "@T": 'job=~"$job", cluster=~"$cluster", instance=~"$instance"',
+    "@H": 'host=~"$host"',
+    "@HA": 'cluster=~"$cluster", role="haproxy"',
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -19,8 +33,7 @@ RATE = "$__rate_interval"
 # --------------------------------------------------------------------------- #
 def steps(*pairs):
     """steps(("green", None), ("red", 80)) -> Grafana threshold yapısı."""
-    return {"mode": "absolute",
-            "steps": [{"color": c, "value": v} for c, v in pairs]}
+    return {"mode": "absolute", "steps": [{"color": c, "value": v} for c, v in pairs]}
 
 
 def vmap(mapping):
@@ -33,13 +46,19 @@ def vmap(mapping):
 
 UP_MAP = vmap({0: ("DOWN", "red"), 1: ("UP", "green")})
 RUN_MAP = vmap({0: ("DURDU", "red"), 1: ("Çalışıyor", "green")})
+ACTIVE_MAP = vmap({0: ("PASİF", "red"), 1: ("AKTİF", "green")})
+TH_UP = steps(("red", None), ("green", 1))
+TH_PCT = steps(("green", None), ("orange", 70), ("red", 85))
+TH_PCT_DISK = steps(("green", None), ("orange", 80), ("red", 90))
+TH_ZERO_BAD = steps(("green", None), ("red", 1))
 
 
 class Board:
-    def __init__(self, uid, title, tags, description, subs):
+    def __init__(self, uid, title, tags, description, subs=None):
         self.uid, self.title, self.tags, self.description = uid, title, tags, description
-        self.subs = subs          # ifade içindeki @X kısaltmalarını açar
-        self.panels, self.variables = [], []
+        self.subs = dict(SUBS_COMMON)
+        self.subs.update(subs or {})
+        self.panels, self.variables, self.links = [], [], []
         self.x = self.y = self.row_h = 0
         self._id = 0
 
@@ -62,97 +81,152 @@ class Board:
         return pos
 
     def _expr(self, e):
-        for k, v in self.subs.items():
-            e = e.replace(k, v)
+        # Uzun anahtarlar önce (@HA, @H'den önce açılmalı)
+        for k in sorted(self.subs, key=len, reverse=True):
+            e = e.replace(k, self.subs[k])
         return e.replace("[RATE]", "[" + RATE + "]")
 
-    def _targets(self, targets, instant=False):
+    def _targets(self, targets, instant=False, fmt=None):
         out = []
         for i, t in enumerate(targets):
             expr, legend = (t, "") if isinstance(t, str) else t
-            out.append({"datasource": DS, "expr": self._expr(expr),
-                        "legendFormat": legend, "refId": chr(65 + i),
-                        "range": not instant, "instant": instant})
+            q = {"datasource": DS, "expr": self._expr(expr), "legendFormat": legend,
+                 "refId": chr(65 + i), "range": not instant, "instant": instant}
+            if fmt:
+                q["format"] = fmt
+            out.append(q)
         return out
 
     # --- paneller ---------------------------------------------------------- #
     def row(self, title):
         self._newline()
-        self.panels.append({"type": "row", "title": title, "collapsed": False,
-                            "id": self._nid(), "panels": [],
+        self.panels.append({"type": "row", "title": title, "collapsed": False, "id": self._nid(), "panels": [],
                             "gridPos": {"h": 1, "w": 24, "x": 0, "y": self.y}})
         self.y += 1
 
-    def stat(self, title, expr, unit="short", w=4, h=4, desc="",
-             th=None, mappings=None, decimals=None, color_mode="background"):
+    def text(self, content, w=24, h=3):
+        self.panels.append({"type": "text", "title": "", "id": self._nid(), "gridPos": self._place(w, h),
+                            "options": {"mode": "markdown", "content": content}})
+
+    def stat(self, title, expr, unit="short", w=4, h=4, desc="", th=None, mappings=None, decimals=None,
+             color_mode="background", legend="", graph=True, text_mode="auto"):
+        targets = expr if isinstance(expr, list) else [(expr, legend)]
         self.panels.append({
-            "type": "stat", "title": title, "description": desc, "id": self._nid(),
-            "datasource": DS, "gridPos": self._place(w, h),
-            "targets": self._targets([expr]),
-            "fieldConfig": {"defaults": {
-                "unit": unit, "decimals": decimals, "mappings": mappings or [],
-                "thresholds": th or steps(("blue", None)),
-                "color": {"mode": "thresholds"}}, "overrides": []},
+            "type": "stat", "title": title, "description": desc, "id": self._nid(), "datasource": DS,
+            "gridPos": self._place(w, h), "targets": self._targets(targets),
+            "fieldConfig": {"defaults": {"unit": unit, "decimals": decimals, "mappings": mappings or [],
+                                         "thresholds": th or steps(("blue", None)), "color": {"mode": "thresholds"}},
+                            "overrides": []},
             "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
-                        "colorMode": color_mode, "graphMode": "area",
-                        "textMode": "auto", "justifyMode": "auto", "orientation": "auto"},
+                        "colorMode": color_mode, "graphMode": "area" if graph else "none",
+                        "textMode": text_mode, "justifyMode": "auto", "orientation": "auto", "wideLayout": True},
         })
 
-    def ts(self, title, targets, unit="short", w=12, h=8, desc="",
-           th=None, minv=None, maxv=None, stack=False):
-        custom = {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10,
-                  "showPoints": "never", "spanNulls": False,
+    def ts(self, title, targets, unit="short", w=12, h=8, desc="", th=None, minv=None, maxv=None,
+           stack=False, fill=12, bars=False):
+        custom = {"drawStyle": "bars" if bars else "line", "lineWidth": 2, "fillOpacity": fill,
+                  "gradientMode": "opacity", "showPoints": "never", "spanNulls": True, "lineInterpolation": "smooth",
                   "stacking": {"mode": "normal" if stack else "none", "group": "A"},
                   "thresholdsStyle": {"mode": "dashed" if th else "off"}}
         self.panels.append({
-            "type": "timeseries", "title": title, "description": desc, "id": self._nid(),
-            "datasource": DS, "gridPos": self._place(w, h),
-            "targets": self._targets(targets),
-            "fieldConfig": {"defaults": {
-                "unit": unit, "min": minv, "max": maxv, "custom": custom,
-                "thresholds": th or steps(("green", None)),
-                "color": {"mode": "palette-classic"}}, "overrides": []},
+            "type": "timeseries", "title": title, "description": desc, "id": self._nid(), "datasource": DS,
+            "gridPos": self._place(w, h), "targets": self._targets(targets),
+            "fieldConfig": {"defaults": {"unit": unit, "min": minv, "max": maxv, "custom": custom,
+                                         "thresholds": th or steps(("green", None)),
+                                         "color": {"mode": "palette-classic"}}, "overrides": []},
             "options": {"legend": {"displayMode": "table", "placement": "bottom",
-                                   "calcs": ["lastNotNull", "max"], "showLegend": True},
+                                   "calcs": ["lastNotNull", "max", "mean"], "showLegend": True},
                         "tooltip": {"mode": "multi", "sort": "desc"}},
         })
 
-    def bars(self, title, expr, legend, unit="short", w=12, h=9, desc="", th=None):
+    def bars(self, title, expr, legend, unit="short", w=12, h=9, desc="", th=None, maxv=None):
         self.panels.append({
-            "type": "bargauge", "title": title, "description": desc, "id": self._nid(),
-            "datasource": DS, "gridPos": self._place(w, h),
-            "targets": self._targets([(expr, legend)], instant=True),
-            "fieldConfig": {"defaults": {"unit": unit, "min": 0,
+            "type": "bargauge", "title": title, "description": desc, "id": self._nid(), "datasource": DS,
+            "gridPos": self._place(w, h), "targets": self._targets([(expr, legend)], instant=True),
+            "fieldConfig": {"defaults": {"unit": unit, "min": 0, "max": maxv,
                                          "thresholds": th or steps(("green", None)),
                                          "color": {"mode": "thresholds"}}, "overrides": []},
-            "options": {"orientation": "horizontal", "displayMode": "gradient",
-                        "showUnfilled": True, "valueMode": "color",
+            "options": {"orientation": "horizontal", "displayMode": "gradient", "showUnfilled": True,
+                        "valueMode": "color", "namePlacement": "left", "sizing": "auto",
                         "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}},
+        })
+
+    def table(self, title, queries, labels, w=24, h=9, desc="", cols=None, sort=None):
+        """queries: [(ifade, sütun adı)], labels: gösterilecek label'lar (sırayla)
+        cols: {sütun adı: {"unit":..., "th":..., "map":..., "decimals":..}}"""
+        cols = cols or {}
+        targets = self._targets([q for q, _ in queries], instant=True, fmt="table")
+        single = len(queries) == 1
+        rename, keep = {}, list(labels)
+        for i, (_, name) in enumerate(queries):
+            src = "Value" if single else "Value #%s" % chr(65 + i)
+            rename[src] = name
+            keep.append(src)
+        transformations = ([] if single else [{"id": "merge", "options": {}}]) + [
+            {"id": "filterFieldsByName", "options": {"include": {"names": keep}}},
+            {"id": "organize", "options": {"renameByName": rename,
+                                           "indexByName": {n: i for i, n in enumerate(keep)}}}]
+        if sort:
+            transformations.append({"id": "sortBy", "options": {"sort": [{"field": sort[0], "desc": sort[1]}]}})
+        overrides = []
+        for name, c in cols.items():
+            props = []
+            if "unit" in c:
+                props.append({"id": "unit", "value": c["unit"]})
+            if "decimals" in c:
+                props.append({"id": "decimals", "value": c["decimals"]})
+            if "th" in c:
+                props.append({"id": "thresholds", "value": c["th"]})
+            if "map" in c:
+                props.append({"id": "mappings", "value": c["map"]})
+            if "th" in c or "map" in c:
+                props.append({"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "gradient"}})
+                props.append({"id": "color", "value": {"mode": "thresholds"}})
+            overrides.append({"matcher": {"id": "byName", "options": name}, "properties": props})
+        self.panels.append({
+            "type": "table", "title": title, "description": desc, "id": self._nid(), "datasource": DS,
+            "gridPos": self._place(w, h), "targets": targets, "transformations": transformations,
+            "fieldConfig": {"defaults": {"custom": {"align": "auto", "filterable": True,
+                                                    "cellOptions": {"type": "auto"}}},
+                            "overrides": overrides},
+            "options": {"showHeader": True, "cellHeight": "sm", "footer": {"show": False}},
         })
 
     # --- değişkenler ------------------------------------------------------- #
     def var_datasource(self):
-        self.variables.append({"name": "datasource", "label": "Veri kaynağı",
-                               "type": "datasource", "query": "prometheus",
-                               "current": {}, "hide": 0, "refresh": 1,
-                               "regex": "", "options": [], "includeAll": False, "multi": False})
+        self.variables.append({"name": "datasource", "label": "Veri kaynağı", "type": "datasource",
+                               "query": "prometheus", "current": {}, "hide": 0, "refresh": 1, "regex": "",
+                               "options": [], "includeAll": False, "multi": False})
 
-    def var_query(self, name, label, query, regex=""):
+    def var_query(self, name, label, query, regex="", multi=True):
         self.variables.append({
             "name": name, "label": label, "type": "query", "datasource": DS,
-            "query": query, "definition": query, "regex": regex,
-            "refresh": 2, "sort": 1, "hide": 0,
-            "includeAll": True, "multi": True, "allValue": ".*",
-            "current": {"selected": True, "text": ["All"], "value": ["$__all"]},
-            "options": []})
+            "query": {"query": query, "refId": "PrometheusVariableQueryEditor-VariableQuery", "qryType": 1},
+            "definition": query, "regex": regex, "refresh": 2, "sort": 1, "hide": 0,
+            "includeAll": True, "multi": multi, "allValue": ".*",
+            "current": {"selected": True, "text": ["All"], "value": ["$__all"]}, "options": []})
+
+    def chain(self, up_metric, db_query=None, db_label=None, job_regex=""):
+        """Standart zincir: job -> cluster -> instance -> host -> database"""
+        self.var_datasource()
+        self.var_query("job", "Job", "label_values(%s, job)" % up_metric, regex=job_regex)
+        self.var_query("cluster", "Cluster", 'label_values(%s{job=~"$job"}, cluster)' % up_metric)
+        self.var_query("instance", "Instance", 'label_values(%s{job=~"$job", cluster=~"$cluster"}, instance)' % up_metric)
+        self.var_query("host", "Host", 'label_values(%s{job=~"$job", cluster=~"$cluster", instance=~"$instance"}, host)' % up_metric)
+        if db_query:
+            self.var_query("database", "Database", "label_values(%s, %s)" % (db_query, db_label),
+                           regex="/^(?!template).*/" if db_label == "datname" else "")
 
     def dump(self, path):
         board = {
-            "id": None, "uid": self.uid, "title": self.title, "tags": self.tags,
-            "description": self.description, "editable": True, "graphTooltip": 1,
-            "schemaVersion": 39, "version": 1, "timezone": "browser",
-            "refresh": "30s", "time": {"from": "now-6h", "to": "now"},
-            "annotations": {"list": []}, "links": [],
+            "id": None, "uid": self.uid, "title": self.title, "tags": self.tags, "description": self.description,
+            "editable": True, "graphTooltip": 1, "schemaVersion": 39, "version": 1, "timezone": "browser",
+            "refresh": "1m", "time": {"from": "now-6h", "to": "now"}, "liveNow": False,
+            "annotations": {"list": [{"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+                                      "enable": True, "hide": True, "iconColor": "rgba(0, 211, 255, 1)",
+                                      "name": "Annotations & Alerts", "type": "dashboard"}]},
+            "links": [{"title": "DBA Dashboard'ları", "type": "dashboards", "tags": ["dba-toolkit"],
+                       "asDropdown": True, "includeVars": True, "keepTime": True}],
             "templating": {"list": self.variables}, "panels": self.panels,
         }
         with open(path, "w", encoding="utf-8") as f:
@@ -161,318 +235,735 @@ class Board:
 
 
 # --------------------------------------------------------------------------- #
-# MySQL  (prometheus/mysqld_exporter)
+# Ortak satırlar: OS, servis, HAProxy, Patroni
 # --------------------------------------------------------------------------- #
-def mysql():
-    b = Board("dba-mysql-overview", "MySQL - Genel Bakış (DBA)", ["mysql", "dba-toolkit"],
-              "mysqld_exporter metrikleriyle MySQL sağlık, trafik, InnoDB ve replikasyon görünümü.",
-              {"@I": 'instance=~"$instance"'})
-    b.var_datasource()
-    b.var_query("instance", "Instance", "label_values(mysql_up, instance)")
+FS_FILTER = 'fstype!~"tmpfs|overlay|squashfs|devtmpfs|nsfs|ramfs|autofs"'
+DISK_FILTER = 'device!~"loop.*|ram.*|sr.*|fd.*"'
+NET_FILTER = 'device!~"lo|veth.*|docker.*|br-.*|virbr.*|cali.*|flannel.*|cni.*"'
 
-    b.row("Genel Durum")
-    b.stat("Durum", "mysql_up{@I}", w=3, mappings=UP_MAP,
-           th=steps(("red", None), ("green", 1)),
-           desc="Exporter MySQL'e bağlanabiliyor mu? 0 ise MySQL kapalı veya exporter kullanıcısı bağlanamıyor.")
-    b.stat("Uptime", "mysql_global_status_uptime{@I}", unit="s", w=3,
-           th=steps(("red", None), ("orange", 300), ("green", 3600)),
-           desc="Kırmızı/turuncu: son 1 saat içinde yeniden başlamış.")
-    b.stat("Bağlantı Kullanımı",
-           "100 * max by (instance) (mysql_global_status_threads_connected{@I})"
-           " / max by (instance) (mysql_global_variables_max_connections{@I})",
-           unit="percent", w=4, th=steps(("green", None), ("orange", 70), ("red", 85)),
-           desc="threads_connected / max_connections. %85 üzeri 'Too many connections' riski.")
-    b.stat("Çalışan Thread", "mysql_global_status_threads_running{@I}", w=3,
-           th=steps(("green", None), ("orange", 20), ("red", 50)),
-           desc="Aynı anda aktif çalışan sorgu sayısı. CPU çekirdek sayısını sürekli aşıyorsa sorgu yığılması var.")
-    b.stat("QPS", "sum(rate(mysql_global_status_questions{@I}[RATE]))", unit="reqps", w=4,
-           color_mode="value", desc="İstemcilerden gelen saniyelik sorgu sayısı (questions).")
-    b.stat("Buffer Pool Hit %",
-           "100 * (1 - sum(rate(mysql_global_status_innodb_buffer_pool_reads{@I}[RATE]))"
-           " / sum(rate(mysql_global_status_innodb_buffer_pool_read_requests{@I}[RATE])))",
-           unit="percent", w=4, decimals=2,
-           th=steps(("red", None), ("orange", 95), ("green", 99)),
-           desc="Okumaların bellekten karşılanma oranı. %99 altı: innodb_buffer_pool_size yetersiz olabilir.")
-    b.stat("Replika Gecikmesi (max)",
-           "max(mysql_slave_status_seconds_behind_master{@I} or mysql_slave_status_seconds_behind_source{@I})",
-           unit="s", w=3, th=steps(("green", None), ("orange", 30), ("red", 300)),
-           desc="Sadece replikalarda veri gelir; primary'de 'No data' normaldir.")
 
-    b.row("Sorgu Trafiği ve Bağlantılar")
-    b.ts("Komut Dağılımı (Top 10)",
-         [("topk(10, sum by (command) (rate(mysql_global_status_commands_total{@I}[RATE])))", "{{command}}")],
-         unit="ops", desc="Hangi komut tipinin (select/insert/update/delete...) yük oluşturduğunu gösterir.")
-    b.ts("Bağlantılar",
-         [("mysql_global_status_threads_connected{@I}", "{{instance}} bağlı"),
-          ("mysql_global_status_threads_running{@I}", "{{instance}} çalışan"),
-          ("mysql_global_variables_max_connections{@I}", "{{instance}} max_connections")],
-         desc="Bağlı ve çalışan thread sayısı ile max_connections limiti.")
-    b.ts("Yavaş Sorgu / sn",
-         [("rate(mysql_global_status_slow_queries{@I}[RATE])", "{{instance}}")],
-         unit="ops", w=8, desc="long_query_time eşiğini aşan sorgular. Ani artış = yeni deploy / plan değişikliği şüphesi.")
-    b.ts("Bağlantı Hataları / sn",
-         [("rate(mysql_global_status_aborted_connects{@I}[RATE])", "{{instance}} aborted_connects"),
-          ("rate(mysql_global_status_aborted_clients{@I}[RATE])", "{{instance}} aborted_clients"),
-          ("sum by (instance, error) (rate(mysql_global_status_connection_errors_total{@I}[RATE]))",
-           "{{instance}} {{error}}")],
-         unit="ops", w=8, desc="aborted_connects: hatalı şifre/yetki veya ağ. aborted_clients: düzgün kapatılmayan bağlantılar (timeout, uygulama hatası).")
-    b.ts("Diske Düşen Temp Tablo Oranı",
-         [("100 * rate(mysql_global_status_created_tmp_disk_tables{@I}[RATE])"
-           " / clamp_min(rate(mysql_global_status_created_tmp_tables{@I}[RATE]), 0.0001)", "{{instance}}")],
-         unit="percent", w=8, th=steps(("green", None), ("orange", 10), ("red", 25)),
-         desc="Geçici tabloların ne kadarı diske yazılıyor. Yüksekse tmp_table_size / sorgu optimizasyonu incelenmeli.")
+def os_rows(b):
+    b.row("İşletim Sistemi (node exporter / windows exporter) — host bazında")
+    b.stat("CPU kullanımı", "100 * (1 - avg by (host) (rate(node_cpu_seconds_total{@H, mode=\"idle\"}[RATE])))"
+           " or 100 * (1 - avg by (host) (rate(windows_cpu_time_total{@H, mode=\"idle\"}[RATE])))",
+           unit="percent", w=6, legend="{{host}}", th=TH_PCT,
+           desc="Host'un toplam CPU kullanımı. Sürekli %85 üzeri: sorgu yükü, eksik index veya paralel işler.")
+    b.stat("RAM kullanımı", "100 * (1 - node_memory_MemAvailable_bytes{@H} / node_memory_MemTotal_bytes{@H})"
+           " or 100 * (1 - windows_os_physical_memory_free_bytes{@H} / windows_cs_physical_memory_bytes{@H})",
+           unit="percent", w=6, legend="{{host}}", th=steps(("green", None), ("orange", 85), ("red", 95)),
+           desc="Kullanılabilir (available) belleğe göre. DB sunucularında page cache dolu olması normaldir; asıl risk swap ve OOM'dur.")
+    b.stat("Swap kullanımı", "node_memory_SwapTotal_bytes{@H} - node_memory_SwapFree_bytes{@H}",
+           unit="bytes", w=4, legend="{{host}}", th=steps(("green", None), ("orange", 268435456), ("red", 1073741824)),
+           desc="DB sunucusunda swap kullanımı gecikme sıçramalarına yol açar. vm.swappiness=1 önerilir.")
+    b.stat("Load / çekirdek", "node_load5{@H} / count by (host) (node_cpu_seconds_total{@H, mode=\"idle\"})",
+           unit="none", w=4, decimals=2, legend="{{host}}", th=steps(("green", None), ("orange", 1), ("red", 2)),
+           desc="5 dakikalık load ortalamasının çekirdek sayısına oranı. 1 üzeri: kuyrukta bekleyen iş var (CPU veya I/O).")
+    b.stat("Host uptime", "time() - node_boot_time_seconds{@H}", unit="s", w=4, legend="{{host}}",
+           th=steps(("red", None), ("orange", 3600), ("green", 86400)), graph=False)
 
-    b.row("InnoDB")
-    b.ts("Buffer Pool Hit Oranı",
-         [("100 * (1 - rate(mysql_global_status_innodb_buffer_pool_reads{@I}[RATE])"
-           " / clamp_min(rate(mysql_global_status_innodb_buffer_pool_read_requests{@I}[RATE]), 0.0001))",
-           "{{instance}}")],
-         unit="percent", w=8, maxv=100, th=steps(("red", None), ("green", 99)))
-    b.ts("Buffer Pool Sayfaları",
-         [('mysql_global_status_buffer_pool_pages{@I, state=~"data|free|misc"}', "{{instance}} {{state}}"),
-          ("mysql_global_status_buffer_pool_dirty_pages{@I}", "{{instance}} dirty")],
-         w=8, desc="free sürekli ~0 ve hit oranı düşükse buffer pool küçük. dirty çok yüksekse flush yetişmiyor.")
-    b.ts("Satır Kilidi Bekleme / sn",
-         [("rate(mysql_global_status_innodb_row_lock_waits{@I}[RATE])", "{{instance}}")],
-         unit="ops", w=8, desc="Satır kilidi beklemek zorunda kalan işlem sayısı.")
-    b.ts("Ortalama Kilit Bekleme Süresi",
-         [("rate(mysql_global_status_innodb_row_lock_time{@I}[RATE])"
-           " / clamp_min(rate(mysql_global_status_innodb_row_lock_waits{@I}[RATE]), 0.0001)", "{{instance}}")],
-         unit="ms", w=8, th=steps(("green", None), ("orange", 500), ("red", 2000)),
-         desc="Bekleme başına ortalama süre (ms). Uzun transaction'lar ve hot-row güncellemeleri şüpheli.")
-    b.ts("InnoDB Disk Okuma / Yazma",
-         [("rate(mysql_global_status_innodb_data_read{@I}[RATE])", "{{instance}} okuma"),
-          ("rate(mysql_global_status_innodb_data_written{@I}[RATE])", "{{instance}} yazma")],
+    b.ts("CPU kullanımı (mod bazında)",
+         [("100 * sum by (host, mode) (rate(node_cpu_seconds_total{@H, mode!=\"idle\"}[RATE]))"
+           " / on (host) group_left count by (host) (node_cpu_seconds_total{@H, mode=\"idle\"})", "{{host}} {{mode}}")],
+         unit="percent", w=12, stack=True, maxv=100,
+         desc="iowait yüksekse disk yetişmiyor; system yüksekse çekirdek/bağlam değişimi; steal yüksekse sanallaştırma katmanında kaynak çekişmesi.")
+    b.ts("Bellek",
+         [("node_memory_MemTotal_bytes{@H} - node_memory_MemAvailable_bytes{@H}", "{{host}} kullanılan"),
+          ("node_memory_Cached_bytes{@H} + node_memory_Buffers_bytes{@H}", "{{host}} page cache"),
+          ("node_memory_MemTotal_bytes{@H}", "{{host}} toplam")], unit="bytes", w=12)
+    b.bars("Disk doluluğu (mount point)",
+           "100 * (1 - node_filesystem_avail_bytes{@H, " + FS_FILTER + "} / node_filesystem_size_bytes{@H, " + FS_FILTER + "})"
+           " or 100 * (1 - windows_logical_disk_free_bytes{@H, volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{@H, volume!~\"HarddiskVolume.*\"})",
+           "{{host}} {{mountpoint}}{{volume}}", unit="percent", w=8, h=9, th=TH_PCT_DISK, maxv=100,
+           desc="Veri, WAL/binlog ve log dizinlerinin bulunduğu mount point'ler %80'i geçmeden müdahale edin.")
+    b.ts("Disk doluluk tahmini (24 saat sonra boş alan)",
+         [("predict_linear(node_filesystem_avail_bytes{@H, " + FS_FILTER + "}[6h], 86400)", "{{host}} {{mountpoint}}")],
+         unit="bytes", w=8, th=steps(("red", None), ("green", 1)),
+         desc="Son 6 saatin eğilimine göre 24 saat sonraki boş alan. Sıfırın altına inen çizgi = disk dolacak.")
+    b.ts("Disk meşguliyeti (%util)",
+         [("100 * rate(node_disk_io_time_seconds_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}}")],
+         unit="percent", w=8, maxv=100, th=TH_PCT,
+         desc="Diskin zamanın yüzde kaçında meşgul olduğu. SSD/SAN'da %100 her zaman doygunluk demek değildir; gecikmeyle birlikte okuyun.")
+    b.ts("Disk gecikmesi (ortalama, ms)",
+         [("1000 * rate(node_disk_read_time_seconds_total{@H, " + DISK_FILTER + "}[RATE])"
+           " / clamp_min(rate(node_disk_reads_completed_total{@H, " + DISK_FILTER + "}[RATE]), 0.001)", "{{host}} {{device}} okuma"),
+          ("1000 * rate(node_disk_write_time_seconds_total{@H, " + DISK_FILTER + "}[RATE])"
+           " / clamp_min(rate(node_disk_writes_completed_total{@H, " + DISK_FILTER + "}[RATE]), 0.001)", "{{host}} {{device}} yazma")],
+         unit="ms", w=8, th=steps(("green", None), ("orange", 10), ("red", 50)),
+         desc="Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.")
+    b.ts("Disk okuma / yazma (bayt/sn)",
+         [("rate(node_disk_read_bytes_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} okuma"),
+          ("rate(node_disk_written_bytes_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} yazma")],
          unit="Bps", w=8)
-    b.ts("Ağ Trafiği",
-         [("rate(mysql_global_status_bytes_received{@I}[RATE])", "{{instance}} gelen"),
-          ("rate(mysql_global_status_bytes_sent{@I}[RATE])", "{{instance}} giden")],
-         unit="Bps", w=8)
+    b.ts("Disk IOPS",
+         [("rate(node_disk_reads_completed_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} okuma"),
+          ("rate(node_disk_writes_completed_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} yazma")],
+         unit="iops", w=8)
+    b.ts("Ağ trafiği",
+         [("rate(node_network_receive_bytes_total{@H, " + NET_FILTER + "}[RATE])", "{{host}} {{device}} gelen"),
+          ("rate(node_network_transmit_bytes_total{@H, " + NET_FILTER + "}[RATE])", "{{host}} {{device}} giden")],
+         unit="Bps", w=12)
+    b.ts("Ağ hataları ve TCP",
+         [("rate(node_network_receive_errs_total{@H, " + NET_FILTER + "}[RATE]) + rate(node_network_transmit_errs_total{@H, " + NET_FILTER + "}[RATE])", "{{host}} {{device}} hata/sn"),
+          ("rate(node_netstat_TcpExt_ListenOverflows{@H}[RATE])", "{{host}} listen overflow/sn"),
+          ("rate(node_netstat_Tcp_RetransSegs{@H}[RATE])", "{{host}} retransmit/sn")],
+         unit="ops", w=12,
+         desc="Listen overflow: bağlantı kuyruğu taşıyor (max_connections / backlog). Retransmit artışı: ağ sorunu.")
 
-    b.row("Replikasyon")
-    b.ts("Replika Gecikmesi",
-         [("mysql_slave_status_seconds_behind_master{@I} or mysql_slave_status_seconds_behind_source{@I}",
-           "{{instance}}")],
-         unit="s", th=steps(("green", None), ("orange", 30), ("red", 300)),
-         desc="MySQL 8.0.22+ 'source/replica' isimlendirmesi için iki metrik birlikte sorgulanır.")
-    b.stat("IO Thread",
-           "max by (instance) (mysql_slave_status_slave_io_running{@I} or mysql_slave_status_replica_io_running{@I})",
-           w=6, h=8, mappings=RUN_MAP, th=steps(("red", None), ("green", 1)),
-           desc="Primary'den binlog alan thread. DURDU ise ağ/yetki/binlog sorunu var.")
-    b.stat("SQL Thread",
-           "max by (instance) (mysql_slave_status_slave_sql_running{@I} or mysql_slave_status_replica_sql_running{@I})",
-           w=6, h=8, mappings=RUN_MAP, th=steps(("red", None), ("green", 1)),
-           desc="Alınan değişiklikleri uygulayan thread. DURDU ise replikasyon hatası var (SHOW REPLICA STATUS ile Last_SQL_Error).")
-    return b
+
+def service_rows(b, unit_re, proc_re):
+    b.row("Servisler (systemd exporter / process exporter)")
+    b.stat("systemd servis durumu",
+           'max by (host, name) (systemd_unit_state{@H, name=~"' + unit_re + '", state="active"}'
+           ' or node_systemd_unit_state{@H, name=~"' + unit_re + '", state="active"})',
+           w=8, h=5, legend="{{host}} {{name}}", mappings=ACTIVE_MAP, th=TH_UP, graph=False,
+           desc="DB ile ilgili systemd servisleri. PASİF = servis çalışmıyor.")
+    b.stat("Başarısız (failed) unit sayısı",
+           'count by (host) ((systemd_unit_state{@H, state="failed"} == 1) or (node_systemd_unit_state{@H, state="failed"} == 1))',
+           w=4, h=5, legend="{{host}}", th=TH_ZERO_BAD, graph=False,
+           desc="Host'ta failed durumdaki tüm systemd unit'leri: systemctl --failed ile listeleyin. 'No data' = hiç yok.")
+    b.ts("Servis restart sayısı (1 saat)",
+         [('increase(systemd_service_restart_total{@H, name=~"' + unit_re + '"}[1h])', "{{host}} {{name}}")],
+         w=12, h=5, th=TH_ZERO_BAD, bars=True,
+         desc="systemd'nin servisi yeniden başlatması: çökme / OOM / health check hatası işareti.")
+    b.ts("Süreç CPU (çekirdek)",
+         [('sum by (host, groupname) (rate(namedprocess_namegroup_cpu_seconds_total{@H, groupname=~"' + proc_re + '"}[RATE]))',
+           "{{host}} {{groupname}}")], unit="none", w=8,
+         desc="Süreç grubunun kullandığı çekirdek sayısı (1 = bir çekirdeğin tamamı).")
+    b.ts("Süreç bellek (RSS)",
+         [('namedprocess_namegroup_memory_bytes{@H, groupname=~"' + proc_re + '", memtype="resident"}', "{{host}} {{groupname}}")],
+         unit="bytes", w=8)
+    b.ts("Süreç sayısı / dosya tanıtıcı doluluğu",
+         [('namedprocess_namegroup_num_procs{@H, groupname=~"' + proc_re + '"}', "{{host}} {{groupname}} süreç"),
+          ('100 * namedprocess_namegroup_worst_fd_ratio{@H, groupname=~"' + proc_re + '"}', "{{host}} {{groupname}} fd %")],
+         w=8, desc="fd %: süreçlerin açık dosya limiti (ulimit -n) doluluğu. %80 üzeri 'too many open files' riski.")
+
+
+def haproxy_rows(b):
+    b.row("HAProxy (cluster bazında, role=\"haproxy\")")
+    b.stat("Backend sunucu durumu",
+           'max by (host, proxy, backend, server) (haproxy_server_status{@HA, state="UP"} or haproxy_server_up{@HA})',
+           w=12, h=6, legend="{{host}} → {{proxy}}{{backend}} / {{server}}", mappings=UP_MAP, th=TH_UP, graph=False,
+           desc="HAProxy'nin health check'ine göre her backend sunucusu. Primary/replica yönlendirmesinin doğru olduğunu buradan görün.")
+    b.stat("Aktif sunucu (backend başına)",
+           'max by (host, proxy, backend) (haproxy_backend_active_servers{@HA})',
+           w=6, h=6, legend="{{host}} {{proxy}}{{backend}}", th=steps(("red", None), ("green", 1)), graph=False,
+           desc="Write backend'inde tam olarak 1 olmalı (tek primary).")
+    b.stat("Frontend bağlantı doluluğu",
+           '100 * max by (host, proxy) (haproxy_frontend_current_sessions{@HA}) / max by (host, proxy) (haproxy_frontend_limit_sessions{@HA})',
+           unit="percent", w=6, h=6, legend="{{host}} {{proxy}}", th=TH_PCT, graph=False)
+    b.ts("Sunucu başına aktif oturum",
+         [('max by (host, proxy, backend, server) (haproxy_server_current_sessions{@HA})', "{{host}} {{proxy}}{{backend}}/{{server}}")],
+         w=12, desc="Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.")
+    b.ts("Bağlantı hataları ve yeniden denemeler",
+         [('sum by (host, proxy, backend) (rate(haproxy_backend_connection_errors_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} bağlantı hatası"),
+          ('sum by (host, proxy, backend) (rate(haproxy_backend_retry_warnings_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} retry"),
+          ('sum by (host, proxy, backend) (rate(haproxy_backend_redispatch_warnings_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} redispatch")],
+         unit="ops", w=12, th=TH_ZERO_BAD)
+
+
+def patroni_rows(b):
+    b.row("Patroni (PostgreSQL HA)")
+    b.stat("Node rolü", 'max by (host, name) (patroni_primary{@H} or patroni_master{@H})', w=8, h=5,
+           legend="{{host}} {{name}}", mappings=vmap({0: ("REPLICA", "blue"), 1: ("LEADER", "green")}),
+           th=steps(("blue", None)), graph=False)
+    b.stat("Leader yok (cluster unlocked)", 'max by (scope) (patroni_cluster_unlocked{@H})', w=4, h=5,
+           legend="{{scope}}", mappings=vmap({0: ("Leader var", "green"), 1: ("LEADER YOK", "red")}), th=TH_ZERO_BAD,
+           graph=False, desc="1 ise cluster'da leader kilidi alınmamış: yazma yapılamaz.")
+    b.stat("Failover (24 saat)", 'max by (scope) (changes(patroni_postgres_timeline{@H}[24h]))', w=4, h=5,
+           legend="{{scope}}", th=TH_ZERO_BAD, graph=False,
+           desc="Timeline değişimi = failover/switchover. Planlı değilse Patroni loglarını inceleyin.")
+    b.stat("Bakım modu (pause)", 'max by (scope) (patroni_is_paused{@H})', w=4, h=5, legend="{{scope}}",
+           mappings=vmap({0: ("Aktif", "green"), 1: ("PAUSE", "orange")}), th=steps(("green", None), ("orange", 1)),
+           graph=False, desc="Pause modunda Patroni otomatik failover YAPMAZ. Bakım bittiyse resume edin.")
+    b.stat("Restart bekliyor", 'max by (host, name) (patroni_pending_restart{@H})', w=4, h=5, legend="{{host}}",
+           mappings=vmap({0: ("Hayır", "green"), 1: ("EVET", "orange")}), th=steps(("green", None), ("orange", 1)),
+           graph=False, desc="Restart gerektiren bir parametre değişmiş ama uygulanmamış.")
+    b.ts("Replika replay gecikmesi (bayt)",
+         ['max by (scope) (patroni_xlog_location{@H}) - on (scope) group_right max by (scope, host, name) (patroni_xlog_replayed_location{@H})'],
+         unit="bytes", w=12, th=steps(("green", None), ("orange", 104857600), ("red", 1073741824)))
+    b.ts("DCS'ye son erişim (sn önce)", [("time() - patroni_dcs_last_seen{@H}", "{{host}} {{name}}")],
+         unit="s", w=12, th=steps(("green", None), ("orange", 30), ("red", 60)),
+         desc="etcd/Consul/ZooKeeper ile iletişim kopmuşsa Patroni leader kilidini yenileyemez ve demote olabilir.")
 
 
 # --------------------------------------------------------------------------- #
-# PostgreSQL  (prometheus-community/postgres_exporter)
+# PostgreSQL (postgres_exporter)
 # --------------------------------------------------------------------------- #
 def postgresql():
-    b = Board("dba-postgresql-overview", "PostgreSQL - Genel Bakış (DBA)", ["postgresql", "dba-toolkit"],
-              "postgres_exporter metrikleriyle PostgreSQL sağlık, trafik, replikasyon ve vacuum görünümü.",
-              {"@I": 'instance=~"$instance"', "@D": 'datname=~"$datname"'})
-    b.var_datasource()
-    b.var_query("instance", "Instance", "label_values(pg_up, instance)")
-    b.var_query("datname", "Veritabanı",
-                'label_values(pg_stat_database_numbackends{instance=~"$instance"}, datname)',
-                regex="/^(?!template).*/")
+    b = Board("dba-postgresql-overview", "PostgreSQL - Detaylı (DBA)", ["postgresql", "dba-toolkit"],
+              "postgres_exporter + node/systemd/process exporter + HAProxy + Patroni. Değişkenler: job → cluster → instance → host → database.",
+              {"@D": 'datname=~"$database"'})
+    b.chain("pg_up", 'pg_stat_database_numbackends{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "datname")
 
     b.row("Genel Durum")
-    b.stat("Durum", "pg_up{@I}", w=3, mappings=UP_MAP, th=steps(("red", None), ("green", 1)),
-           desc="Exporter PostgreSQL'e bağlanabiliyor mu?")
-    b.stat("Uptime", "time() - pg_postmaster_start_time_seconds{@I}", unit="s", w=3,
-           th=steps(("red", None), ("orange", 300), ("green", 3600)))
-    b.stat("Bağlantı Kullanımı",
-           "100 * sum by (instance) (pg_stat_database_numbackends{@I})"
-           " / max by (instance) (pg_settings_max_connections{@I})",
-           unit="percent", w=4, th=steps(("green", None), ("orange", 70), ("red", 85)),
-           desc="Toplam backend / max_connections. Yüksekse connection pooler (PgBouncer) değerlendirilmeli.")
-    b.stat("TPS",
-           "sum(rate(pg_stat_database_xact_commit{@I, @D}[RATE]) + rate(pg_stat_database_xact_rollback{@I, @D}[RATE]))",
-           unit="ops", w=4, color_mode="value", desc="Saniyelik commit + rollback.")
-    b.stat("Cache Hit %",
-           "100 * sum(rate(pg_stat_database_blks_hit{@I, @D}[RATE]))"
-           " / clamp_min(sum(rate(pg_stat_database_blks_hit{@I, @D}[RATE])) + sum(rate(pg_stat_database_blks_read{@I, @D}[RATE])), 0.0001)",
-           unit="percent", w=4, decimals=2, th=steps(("red", None), ("orange", 95), ("green", 99)),
-           desc="shared_buffers isabet oranı. OLTP'de %99 üzeri beklenir.")
-    b.stat("Rol", "max by (instance) (pg_replication_is_replica{@I})", w=3,
-           mappings=vmap({0: ("PRIMARY", "blue"), 1: ("REPLICA", "purple")}),
-           th=steps(("blue", None)))
-    b.stat("En Uzun Transaction", "max(pg_stat_activity_max_tx_duration{@I, @D})", unit="s", w=3,
-           th=steps(("green", None), ("orange", 300), ("red", 1800)),
-           desc="Uzun açık kalan transaction vacuum'u engeller ve bloat üretir. 'idle in transaction' oturumlarını kontrol edin.")
+    b.stat("Durum", "pg_up{@T}", w=3, legend="{{host}}", mappings=UP_MAP, th=TH_UP, graph=False)
+    b.stat("Rol", "max by (host) (pg_replication_is_replica{@T})", w=3, legend="{{host}}",
+           mappings=vmap({0: ("PRIMARY", "green"), 1: ("REPLICA", "blue")}), th=steps(("blue", None)), graph=False)
+    b.stat("Uptime", "time() - pg_postmaster_start_time_seconds{@T}", unit="s", w=3, legend="{{host}}",
+           th=steps(("red", None), ("orange", 300), ("green", 3600)), graph=False)
+    b.stat("Bağlantı kullanımı",
+           "100 * sum by (host) (pg_stat_database_numbackends{@T}) / max by (host) (pg_settings_max_connections{@T})",
+           unit="percent", w=3, legend="{{host}}", th=TH_PCT)
+    b.stat("TPS", "sum by (host) (rate(pg_stat_database_xact_commit{@T, @D}[RATE]) + rate(pg_stat_database_xact_rollback{@T, @D}[RATE]))",
+           unit="ops", w=3, legend="{{host}}", color_mode="value")
+    b.stat("Cache hit",
+           "100 * sum by (host) (rate(pg_stat_database_blks_hit{@T, @D}[RATE])) / clamp_min(sum by (host) (rate(pg_stat_database_blks_hit{@T, @D}[RATE]) + rate(pg_stat_database_blks_read{@T, @D}[RATE])), 0.001)",
+           unit="percent", w=3, decimals=2, legend="{{host}}", th=steps(("red", None), ("orange", 95), ("green", 99)))
+    b.stat("En uzun transaction", "max by (host) (pg_stat_activity_max_tx_duration{@T, @D})", unit="s", w=3,
+           legend="{{host}}", th=steps(("green", None), ("orange", 300), ("red", 1800)),
+           desc="Uzun açık transaction vacuum'u engeller ve bloat üretir.")
+    b.stat("Replika gecikmesi", "max by (host) (pg_replication_lag_seconds{@T} or pg_replication_lag{@T})", unit="s", w=3,
+           legend="{{host}}", th=steps(("green", None), ("orange", 30), ("red", 300)))
+
+    b.row("Konfigürasyon (pg_settings)")
+    b.table("Önemli ayarlar (instance bazında)",
+            [("max by (host, instance) (pg_settings_max_connections{@T})", "max_connections"),
+             ("max by (host, instance) (pg_settings_shared_buffers_bytes{@T})", "shared_buffers"),
+             ("max by (host, instance) (pg_settings_effective_cache_size_bytes{@T})", "effective_cache_size"),
+             ("max by (host, instance) (pg_settings_work_mem_bytes{@T})", "work_mem"),
+             ("max by (host, instance) (pg_settings_maintenance_work_mem_bytes{@T})", "maintenance_work_mem"),
+             ("max by (host, instance) (pg_settings_max_wal_size_bytes{@T})", "max_wal_size"),
+             ("max by (host, instance) (pg_settings_random_page_cost{@T})", "random_page_cost"),
+             ("max by (host, instance) (pg_settings_autovacuum_max_workers{@T})", "autovacuum_max_workers")],
+            ["host", "instance"], h=6,
+            cols={c: {"unit": "bytes"} for c in ("shared_buffers", "effective_cache_size", "work_mem",
+                                                  "maintenance_work_mem", "max_wal_size")},
+            desc="Detaylı öneri için: postgresql/advisor/pg_config_advisor.py")
 
     b.row("Trafik ve Bağlantılar")
     b.ts("Commit / Rollback",
-         [("sum by (datname) (rate(pg_stat_database_xact_commit{@I, @D}[RATE]))", "{{datname}} commit"),
-          ("sum by (datname) (rate(pg_stat_database_xact_rollback{@I, @D}[RATE]))", "{{datname}} rollback")],
-         unit="ops", desc="Rollback oranı ani yükselirse uygulama tarafında hata dalgası olabilir.")
-    b.ts("Bağlantılar (Duruma Göre)",
-         [("sum by (state) (pg_stat_activity_count{@I, @D})", "{{state}}"),
-          ("max(pg_settings_max_connections{@I})", "max_connections")],
-         desc="'idle in transaction' sayısı yüksekse uygulama transaction'ları kapatmıyor demektir.")
-    b.ts("Satır İşlemleri / sn",
-         [("sum(rate(pg_stat_database_tup_fetched{@I, @D}[RATE]))", "fetched"),
-          ("sum(rate(pg_stat_database_tup_inserted{@I, @D}[RATE]))", "inserted"),
-          ("sum(rate(pg_stat_database_tup_updated{@I, @D}[RATE]))", "updated"),
-          ("sum(rate(pg_stat_database_tup_deleted{@I, @D}[RATE]))", "deleted")],
+         [("sum by (host, datname) (rate(pg_stat_database_xact_commit{@T, @D}[RATE]))", "{{host}} {{datname}} commit"),
+          ("sum by (host, datname) (rate(pg_stat_database_xact_rollback{@T, @D}[RATE]))", "{{host}} {{datname}} rollback")],
          unit="ops", w=8)
-    b.ts("Deadlock ve Çakışmalar",
-         [("sum by (datname) (increase(pg_stat_database_deadlocks{@I, @D}[RATE]))", "{{datname}} deadlock"),
-          ("sum by (datname) (increase(pg_stat_database_conflicts{@I, @D}[RATE]))", "{{datname}} replika çakışması")],
-         w=8, th=steps(("green", None), ("red", 1)),
-         desc="Deadlock > 0 ise loglarda 'deadlock detected' arayın. Çakışmalar replikadaki sorguların iptal edilmesidir.")
-    b.ts("Temp Dosya Kullanımı",
-         [("sum by (datname) (rate(pg_stat_database_temp_bytes{@I, @D}[RATE]))", "{{datname}}")],
-         unit="Bps", w=8, desc="Sort/hash işlemleri work_mem'e sığmayıp diske taşıyor. Sürekli yüksekse work_mem veya sorgu incelenmeli.")
+    b.ts("Bağlantılar (duruma göre)",
+         [("sum by (host, state) (pg_stat_activity_count{@T, @D})", "{{host}} {{state}}"),
+          ("max by (host) (pg_settings_max_connections{@T})", "{{host}} max_connections")], w=8,
+         desc="'idle in transaction' yüksekse uygulama transaction'ları kapatmıyor.")
+    b.ts("Satır işlemleri / sn",
+         [("sum by (host) (rate(pg_stat_database_tup_fetched{@T, @D}[RATE]))", "{{host}} fetched"),
+          ("sum by (host) (rate(pg_stat_database_tup_returned{@T, @D}[RATE]))", "{{host}} returned"),
+          ("sum by (host) (rate(pg_stat_database_tup_inserted{@T, @D}[RATE]))", "{{host}} inserted"),
+          ("sum by (host) (rate(pg_stat_database_tup_updated{@T, @D}[RATE]))", "{{host}} updated"),
+          ("sum by (host) (rate(pg_stat_database_tup_deleted{@T, @D}[RATE]))", "{{host}} deleted")],
+         unit="ops", w=8, desc="returned >> fetched ise sorgular index yerine sıralı tarama yapıyor olabilir.")
+    b.ts("Deadlock / çakışma / temp dosya",
+         [("sum by (host, datname) (increase(pg_stat_database_deadlocks{@T, @D}[RATE]))", "{{host}} {{datname}} deadlock"),
+          ("sum by (host, datname) (increase(pg_stat_database_conflicts{@T, @D}[RATE]))", "{{host}} {{datname}} replika çakışması"),
+          ("sum by (host, datname) (increase(pg_stat_database_temp_files{@T, @D}[RATE]))", "{{host}} {{datname}} temp dosya")],
+         w=12, th=TH_ZERO_BAD, bars=True)
+    b.ts("Temp dosya hacmi",
+         [("sum by (host, datname) (rate(pg_stat_database_temp_bytes{@T, @D}[RATE]))", "{{host}} {{datname}}")],
+         unit="Bps", w=12, desc="work_mem'e sığmayıp diske taşan sort/hash. pg_log_report.py rol bazlı work_mem önerir.")
 
-    b.row("Önbellek ve Depolama")
-    b.ts("Cache Hit Oranı (Veritabanı Bazında)",
-         [("100 * sum by (datname) (rate(pg_stat_database_blks_hit{@I, @D}[RATE]))"
-           " / clamp_min(sum by (datname) (rate(pg_stat_database_blks_hit{@I, @D}[RATE]))"
-           " + sum by (datname) (rate(pg_stat_database_blks_read{@I, @D}[RATE])), 0.0001)", "{{datname}}")],
-         unit="percent", w=8, maxv=100)
-    b.ts("Diskten Blok Okuma / sn",
-         [("sum by (datname) (rate(pg_stat_database_blks_read{@I, @D}[RATE]))", "{{datname}}")],
-         unit="ops", w=8)
-    b.ts("Veritabanı Boyutu",
-         [("pg_database_size_bytes{@I, @D}", "{{instance}} {{datname}}")],
-         unit="bytes", w=8, desc="Büyüme eğilimini kapasite planlaması için izleyin.")
-
-    b.row("Replikasyon")
-    b.ts("Replika Gecikmesi (sn)",
-         [("pg_replication_lag_seconds{@I} or pg_replication_lag{@I}", "{{instance}}")],
-         unit="s", w=8, th=steps(("green", None), ("orange", 30), ("red", 300)),
-         desc="Replikada son replay edilen işlemin yaşı. Primary'de 0 veya 'No data' normaldir. Yazma yokken yanıltıcı şekilde artabilir.")
-    b.ts("WAL Gecikmesi (byte, primary'de)",
-         [("pg_stat_replication_pg_wal_lsn_diff{@I}", "{{instance}} → {{application_name}}")],
-         unit="bytes", w=8, desc="Primary ile her replika arasındaki WAL farkı.")
-    b.stat("Replication Slot Durumu", "pg_replication_slot_slot_is_active{@I}", w=8, h=8,
-           mappings=vmap({0: ("PASİF", "red"), 1: ("AKTİF", "green")}),
-           th=steps(("red", None), ("green", 1)),
-           desc="PASİF slot WAL dosyalarını silinmekten alıkoyar ve diski doldurabilir. Kullanılmayan slot'u sahibine danışarak kaldırın.")
-
-    b.row("Bakım: Vacuum, Kilitler, Checkpoint")
-    b.bars("En Çok Dead Tuple İçeren 10 Tablo",
-           "topk(10, pg_stat_user_tables_n_dead_tup{@I, @D})",
-           "{{datname}}.{{schemaname}}.{{relname}}",
-           th=steps(("green", None), ("orange", 100000), ("red", 1000000)),
-           desc="Autovacuum yetişemiyor olabilir. Not: exporter tüm DB'leri görmek için --auto-discover-databases ile çalışmalı.")
-    b.bars("Dead Tuple Oranı - Top 10 (%)",
-           "topk(10, (100 * pg_stat_user_tables_n_dead_tup{@I, @D}"
-           " / clamp_min(pg_stat_user_tables_n_live_tup{@I, @D} + pg_stat_user_tables_n_dead_tup{@I, @D}, 1))"
-           " and (pg_stat_user_tables_n_live_tup{@I, @D} > 10000))",
-           "{{datname}}.{{schemaname}}.{{relname}}", unit="percent",
-           th=steps(("green", None), ("orange", 10), ("red", 20)),
-           desc="10.000 satırdan büyük tablolarda dead tuple yüzdesi. %20 üzeri bloat adayı.")
-    b.ts("Kilitler (Moda Göre)",
-         [("sum by (mode) (pg_locks_count{@I, @D})", "{{mode}}")],
-         desc="AccessExclusiveLock artışı: DDL, VACUUM FULL veya LOCK TABLE işlemleri.")
+    b.row("I/O, Cache ve Checkpoint")
+    b.ts("Cache hit (veritabanı bazında)",
+         [("100 * sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[RATE])) / clamp_min(sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[RATE]) + rate(pg_stat_database_blks_read{@T, @D}[RATE])), 0.001)",
+           "{{host}} {{datname}}")], unit="percent", w=8, maxv=100, th=steps(("red", None), ("green", 99)))
+    b.ts("Blok okuma/yazma süresi (track_io_timing)",
+         [("sum by (host) (rate(pg_stat_database_blk_read_time{@T, @D}[RATE]))", "{{host}} okuma ms/sn"),
+          ("sum by (host) (rate(pg_stat_database_blk_write_time{@T, @D}[RATE]))", "{{host}} yazma ms/sn")],
+         unit="ms", w=8, desc="track_io_timing = on gerekir. Sorguların I/O beklemesinde geçirdiği toplam süre.")
     b.ts("Checkpoint / dk",
-         [("60 * sum(rate(pg_stat_bgwriter_checkpoints_timed_total{@I}[RATE]))", "zamanlı (timed)"),
-          ("60 * sum(rate(pg_stat_bgwriter_checkpoints_req_total{@I}[RATE]))", "zorunlu (requested)")],
-         desc="'requested' sürekli yüksekse max_wal_size küçük. PG17+ sürümlerde bu sayaçlar pg_stat_checkpointer'a taşındı.")
+         [("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_timed_total{@T}[RATE]))", "{{host}} zamanlı"),
+          ("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_req_total{@T}[RATE]))", "{{host}} zorunlu (WAL)")],
+         w=8, desc="'zorunlu' yüksekse max_wal_size küçük. PG17+ için sayaçlar pg_stat_checkpointer'a taşındı.")
+    b.ts("Buffer yazanlar",
+         [("sum by (host) (rate(pg_stat_bgwriter_buffers_checkpoint_total{@T}[RATE]))", "{{host}} checkpointer"),
+          ("sum by (host) (rate(pg_stat_bgwriter_buffers_clean_total{@T}[RATE]))", "{{host}} bgwriter"),
+          ("sum by (host) (rate(pg_stat_bgwriter_buffers_backend_total{@T}[RATE]))", "{{host}} backend")],
+         unit="ops", w=12, desc="Backend'ler buffer yazmak zorunda kalıyorsa (backend yüksek) bgwriter/shared_buffers yetersiz.")
+    b.ts("Veritabanı boyutu", [("pg_database_size_bytes{@T, @D}", "{{host}} {{datname}}")], unit="bytes", w=12)
+
+    b.row("Replikasyon ve WAL")
+    b.ts("Replika gecikmesi (sn)", [("pg_replication_lag_seconds{@T} or pg_replication_lag{@T}", "{{host}}")],
+         unit="s", w=8, th=steps(("green", None), ("orange", 30), ("red", 300)))
+    b.ts("WAL farkı (primary → replika, bayt)",
+         [("pg_stat_replication_pg_wal_lsn_diff{@T}", "{{host}} → {{application_name}} {{client_addr}}")],
+         unit="bytes", w=8)
+    b.stat("Replication slot", "pg_replication_slot_slot_is_active{@T}", w=8, h=8, legend="{{host}} {{slot_name}}",
+           mappings=ACTIVE_MAP, th=TH_UP, graph=False,
+           desc="PASİF slot WAL'ı silinmekten alıkoyar ve diski doldurabilir.")
+    b.ts("Slot'un güvenle tutabileceği WAL (safe_wal_size)",
+         [("pg_replication_slot_safe_wal_size_bytes{@T}", "{{host}} {{slot_name}}")], unit="bytes", w=12,
+         th=steps(("red", None), ("green", 1073741824)),
+         desc="max_slot_wal_keep_size tanımlıysa anlamlıdır; sıfıra yaklaşan slot geçersiz kalmak üzere.")
+    b.ts("WAL boyutu", [("pg_wal_size_bytes{@T}", "{{host}}")], unit="bytes", w=12,
+         desc="pg_wal dizininin boyutu (wal collector). Sürekli büyüme: arşivleme veya slot sorunu.")
+
+    b.row("Vacuum, Bloat, Kilitler")
+    b.bars("En çok dead tuple içeren 10 tablo", "topk(10, pg_stat_user_tables_n_dead_tup{@T, @D})",
+           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", w=8,
+           th=steps(("green", None), ("orange", 100000), ("red", 1000000)),
+           desc="Tüm veritabanlarını görmek için exporter --auto-discover-databases ile çalışmalı.")
+    b.bars("Dead tuple oranı - Top 10 (%)",
+           "topk(10, (100 * pg_stat_user_tables_n_dead_tup{@T, @D} / clamp_min(pg_stat_user_tables_n_live_tup{@T, @D} + pg_stat_user_tables_n_dead_tup{@T, @D}, 1)) and (pg_stat_user_tables_n_live_tup{@T, @D} > 10000))",
+           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="percent", w=8,
+           th=steps(("green", None), ("orange", 10), ("red", 20)))
+    b.bars("Index adayı: en çok seq scan yapan 10 tablo (satır/sn)",
+           "topk(10, rate(pg_stat_user_tables_seq_tup_read{@T, @D}[1h]))",
+           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="ops", w=8,
+           desc="Saniyede sıralı taramayla okunan satır. Büyük tablolarda yüksekse eksik index şüphesi.")
+    b.bars("En uzun süredir autovacuum görmeyen 10 tablo",
+           "topk(10, time() - pg_stat_user_tables_last_autovacuum{@T, @D} > 0)",
+           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="s", w=8,
+           th=steps(("green", None), ("orange", 86400), ("red", 604800)))
+    b.ts("Kilitler (moda göre)", [("sum by (host, mode) (pg_locks_count{@T, @D})", "{{host}} {{mode}}")], w=8,
+         desc="AccessExclusiveLock artışı: DDL, VACUUM FULL, LOCK TABLE.")
+    b.ts("Wraparound: datfrozenxid yaşı",
+         [("pg_database_wraparound_age_datfrozenxid_seconds{@T, @D}", "{{host}} {{datname}}")], w=8,
+         th=steps(("green", None), ("orange", 1000000000), ("red", 1500000000)),
+         desc="database_wraparound collector'ı gerekir. 2 milyara yaklaşırsa veritabanı yazmayı durdurur.")
+
+    b.row("Sorgular (pg_stat_statements collector)")
+    b.ts("En çok zaman harcayan 10 sorgu (sn/sn)",
+         [("topk(10, sum by (host, queryid) (rate(pg_stat_statements_seconds_total{@T, @D}[RATE])))", "{{host}} queryid={{queryid}}")],
+         unit="s", w=12, desc="postgres_exporter --collector.stat_statements gerekir. queryid ile pg_stat_statements'ta sorgu metnine bakın.")
+    b.ts("En çok çalışan 10 sorgu (çağrı/sn)",
+         [("topk(10, sum by (host, queryid) (rate(pg_stat_statements_calls_total{@T, @D}[RATE])))", "{{host}} queryid={{queryid}}")],
+         unit="ops", w=12)
+
+    patroni_rows(b)
+    haproxy_rows(b)
+    os_rows(b)
+    service_rows(b, "postgres.*|postgresql.*|patroni.*|pgbouncer.*", "postgres.*|patroni.*|pgbouncer.*")
     return b
 
 
 # --------------------------------------------------------------------------- #
-# Couchbase 7.6  (Couchbase Server'ın yerleşik Prometheus endpoint'i)
+# MySQL (mysqld_exporter)
+# --------------------------------------------------------------------------- #
+def mysql():
+    b = Board("dba-mysql-overview", "MySQL - Detaylı (DBA)", ["mysql", "dba-toolkit"],
+              "mysqld_exporter + node/systemd/process exporter + HAProxy. Değişkenler: job → cluster → instance → host → database (schema).",
+              {"@D": 'schema=~"$database"'})
+    b.chain("mysql_up", 'mysql_info_schema_table_size{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "schema")
+    LAG = "(mysql_slave_status_seconds_behind_master{@T} or mysql_slave_status_seconds_behind_source{@T})"
+
+    b.row("Genel Durum")
+    b.stat("Durum", "mysql_up{@T}", w=3, legend="{{host}}", mappings=UP_MAP, th=TH_UP, graph=False)
+    b.stat("Rol", "max by (host) (mysql_global_variables_read_only{@T})", w=3, legend="{{host}}",
+           mappings=vmap({0: ("YAZILABİLİR", "green"), 1: ("READ ONLY", "blue")}), th=steps(("blue", None)), graph=False,
+           desc="read_only=1 genelde replika demektir. Primary'de read_only=1 ise uygulama yazamaz!")
+    b.stat("Uptime", "mysql_global_status_uptime{@T}", unit="s", w=3, legend="{{host}}",
+           th=steps(("red", None), ("orange", 300), ("green", 3600)), graph=False)
+    b.stat("Bağlantı kullanımı", "100 * max by (host) (mysql_global_status_threads_connected{@T}) / max by (host) (mysql_global_variables_max_connections{@T})",
+           unit="percent", w=3, legend="{{host}}", th=TH_PCT)
+    b.stat("Çalışan thread", "max by (host) (mysql_global_status_threads_running{@T})", w=3, legend="{{host}}",
+           th=steps(("green", None), ("orange", 20), ("red", 50)))
+    b.stat("QPS", "sum by (host) (rate(mysql_global_status_questions{@T}[RATE]))", unit="reqps", w=3,
+           legend="{{host}}", color_mode="value")
+    b.stat("Buffer pool hit",
+           "100 * (1 - sum by (host) (rate(mysql_global_status_innodb_buffer_pool_reads{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_buffer_pool_read_requests{@T}[RATE])), 0.001))",
+           unit="percent", w=3, decimals=2, legend="{{host}}", th=steps(("red", None), ("orange", 95), ("green", 99)))
+    b.stat("Replika gecikmesi", "max by (host) " + LAG, unit="s", w=3, legend="{{host}}",
+           th=steps(("green", None), ("orange", 30), ("red", 300)))
+
+    b.row("Konfigürasyon")
+    b.table("Önemli ayarlar (instance bazında)",
+            [("max by (host, instance) (mysql_global_variables_innodb_buffer_pool_size{@T})", "innodb_buffer_pool_size"),
+             ("max by (host, instance) (mysql_global_variables_max_connections{@T})", "max_connections"),
+             ("max by (host, instance) (mysql_global_variables_innodb_redo_log_capacity{@T} or mysql_global_variables_innodb_log_file_size{@T} * mysql_global_variables_innodb_log_files_in_group{@T})", "redo kapasitesi"),
+             ("max by (host, instance) (mysql_global_variables_innodb_flush_log_at_trx_commit{@T})", "flush_log_at_trx_commit"),
+             ("max by (host, instance) (mysql_global_variables_sync_binlog{@T})", "sync_binlog"),
+             ("max by (host, instance) (mysql_global_variables_innodb_io_capacity{@T})", "innodb_io_capacity"),
+             ("max by (host, instance) (mysql_global_variables_long_query_time{@T})", "long_query_time")],
+            ["host", "instance"], h=6,
+            cols={"innodb_buffer_pool_size": {"unit": "bytes"}, "redo kapasitesi": {"unit": "bytes"},
+                  "flush_log_at_trx_commit": {"th": steps(("orange", None), ("green", 1), ("orange", 2))},
+                  "sync_binlog": {"th": steps(("orange", None), ("green", 1), ("orange", 2))}},
+            desc="Detaylı öneri için: mysql/advisor/mysql_config_advisor.py")
+
+    b.row("Sorgu Trafiği ve Bağlantılar")
+    b.ts("Komut dağılımı (Top 10)",
+         [("topk(10, sum by (command) (rate(mysql_global_status_commands_total{@T}[RATE])))", "{{command}}")], unit="ops", w=8)
+    b.ts("Bağlantılar",
+         [("max by (host) (mysql_global_status_threads_connected{@T})", "{{host}} bağlı"),
+          ("max by (host) (mysql_global_status_threads_running{@T})", "{{host}} çalışan"),
+          ("max by (host) (mysql_global_status_threads_cached{@T})", "{{host}} cache'te"),
+          ("max by (host) (mysql_global_variables_max_connections{@T})", "{{host}} max_connections")], w=8)
+    b.ts("Yavaş sorgu ve bağlantı hataları / sn",
+         [("sum by (host) (rate(mysql_global_status_slow_queries{@T}[RATE]))", "{{host}} yavaş sorgu"),
+          ("sum by (host) (rate(mysql_global_status_aborted_connects{@T}[RATE]))", "{{host}} aborted_connects"),
+          ("sum by (host) (rate(mysql_global_status_aborted_clients{@T}[RATE]))", "{{host}} aborted_clients"),
+          ("sum by (host) (rate(mysql_global_status_threads_created{@T}[RATE]))", "{{host}} yeni thread")],
+         unit="ops", w=8)
+    b.ts("Tam tarama göstergeleri",
+         [("sum by (host) (rate(mysql_global_status_select_scan{@T}[RATE]))", "{{host}} select_scan (tam tablo)"),
+          ("sum by (host) (rate(mysql_global_status_select_full_join{@T}[RATE]))", "{{host}} select_full_join (index'siz join)"),
+          ("sum by (host) (rate(mysql_global_status_sort_merge_passes{@T}[RATE]))", "{{host}} sort_merge_passes")],
+         unit="ops", w=8, desc="select_full_join > 0: index'i olmayan join var. sort_merge_passes yüksek: sort_buffer yetmiyor.")
+    b.ts("Satır okuma yöntemi (handler)",
+         [('sum by (host, handler) (rate(mysql_global_status_handlers_total{@T, handler=~"read_rnd_next|read_next|read_key|read_rnd|read_first"}[RATE]))',
+           "{{host}} {{handler}}")], unit="ops", w=8,
+         desc="read_rnd_next = tam tablo taraması; read_key/read_next = index kullanımı. read_rnd_next baskınsa index eksik.")
+    b.ts("Diske düşen temp tablo oranı",
+         [("100 * sum by (host) (rate(mysql_global_status_created_tmp_disk_tables{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_created_tmp_tables{@T}[RATE])), 0.0001)",
+           "{{host}}")], unit="percent", w=8, th=steps(("green", None), ("orange", 10), ("red", 25)))
+
+    b.row("InnoDB")
+    b.ts("Satır işlemleri / sn",
+         [("sum by (host, operation) (rate(mysql_global_status_innodb_row_ops_total{@T}[RATE]))", "{{host}} {{operation}}")],
+         unit="ops", w=8)
+    b.ts("Buffer pool sayfaları",
+         [('sum by (host, state) (mysql_global_status_buffer_pool_pages{@T, state=~"data|free|misc"})', "{{host}} {{state}}"),
+          ("sum by (host) (mysql_global_status_buffer_pool_dirty_pages{@T})", "{{host}} dirty")], w=8)
+    b.ts("Buffer pool bekleme (wait_free)",
+         [("sum by (host) (rate(mysql_global_status_innodb_buffer_pool_wait_free{@T}[RATE]))", "{{host}}")],
+         unit="ops", w=8, th=TH_ZERO_BAD, desc="> 0: boş sayfa beklendi; buffer pool küçük veya flush yetişmiyor.")
+    b.ts("Satır kilidi beklemeleri",
+         [("sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{@T}[RATE]))", "{{host}} bekleme/sn"),
+          ("sum by (host) (rate(mysql_global_status_innodb_row_lock_time{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_row_lock_waits{@T}[RATE])), 0.0001)", "{{host}} ort. ms")],
+         w=8)
+    b.ts("Redo log yazma hızı",
+         [("sum by (host) (rate(mysql_global_status_innodb_os_log_written{@T}[RATE]))", "{{host}}")], unit="Bps", w=8,
+         desc="Saatlik toplam, redo kapasitesinden büyükse checkpoint baskısı oluşur.")
+    b.ts("History list length (purge gecikmesi)",
+         [("max by (host) (mysql_info_schema_innodb_metrics_transaction_trx_rseg_history_len{@T})", "{{host}}")], w=8,
+         th=steps(("green", None), ("orange", 100000), ("red", 1000000)),
+         desc="--collect.info_schema.innodb_metrics gerekir. Sürekli artış: uzun açık transaction purge'ü engelliyor.")
+    b.ts("InnoDB disk okuma/yazma",
+         [("sum by (host) (rate(mysql_global_status_innodb_data_read{@T}[RATE]))", "{{host}} okuma"),
+          ("sum by (host) (rate(mysql_global_status_innodb_data_written{@T}[RATE]))", "{{host}} yazma")], unit="Bps", w=8)
+    b.ts("fsync / sn", [("sum by (host) (rate(mysql_global_status_innodb_data_fsyncs{@T}[RATE]))", "{{host}}")],
+         unit="ops", w=8)
+    b.ts("Table open cache isabeti",
+         [("100 * sum by (host) (rate(mysql_global_status_table_open_cache_hits{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_table_open_cache_hits{@T}[RATE]) + rate(mysql_global_status_table_open_cache_misses{@T}[RATE])), 0.0001)",
+           "{{host}}")], unit="percent", w=8, maxv=100, th=steps(("red", None), ("green", 95)))
+
+    b.row("Replikasyon")
+    b.ts("Replika gecikmesi", [(LAG, "{{host}}")], unit="s", w=12, th=steps(("green", None), ("orange", 30), ("red", 300)))
+    b.stat("IO thread", "max by (host) (mysql_slave_status_slave_io_running{@T} or mysql_slave_status_replica_io_running{@T})",
+           w=6, h=8, legend="{{host}}", mappings=RUN_MAP, th=TH_UP, graph=False)
+    b.stat("SQL thread", "max by (host) (mysql_slave_status_slave_sql_running{@T} or mysql_slave_status_replica_sql_running{@T})",
+           w=6, h=8, legend="{{host}}", mappings=RUN_MAP, th=TH_UP, graph=False)
+
+    b.row("Şemalar (info_schema.tables collector)")
+    b.bars("Şema boyutu", 'sum by (host, schema) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"})',
+           "{{host}} {{schema}}", unit="bytes", w=8, desc="--collect.info_schema.tables gerekir.")
+    b.bars("En büyük 10 tablo", 'topk(10, sum by (host, schema, table) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"}))',
+           "{{host}} {{schema}}.{{table}}", unit="bytes", w=8)
+    b.bars("En çok boş alan (data_free) - fragmentasyon", 'topk(10, mysql_info_schema_table_size{@T, @D, component="data_free"})',
+           "{{host}} {{schema}}.{{table}}", unit="bytes", w=8,
+           desc="Büyük data_free: silinen verinin alanı geri verilmemiş. OPTIMIZE TABLE adayı (bakım penceresinde).")
+
+    haproxy_rows(b)
+    os_rows(b)
+    service_rows(b, "mysql.*|mysqld.*|mariadb.*", "mysqld.*|mariadbd.*")
+    return b
+
+
+# --------------------------------------------------------------------------- #
+# MongoDB (Percona mongodb_exporter; eski adlar 'or' ile yedekli)
+# --------------------------------------------------------------------------- #
+def mongodb():
+    b = Board("dba-mongodb-overview", "MongoDB - Detaylı (DBA)", ["mongodb", "dba-toolkit"],
+              "mongodb_exporter (Percona yeni ve eski/uyumlu metrik adları) + node/systemd/process exporter + HAProxy. Değişkenler: job → cluster → instance → host → database.",
+              {"@D": 'database=~"$database"'})
+    b.chain("mongodb_up", 'mongodb_dbstats_dataSize{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "database")
+
+    b.row("Genel Durum")
+    b.stat("Durum", "mongodb_up{@T}", w=3, legend="{{host}}", mappings=UP_MAP, th=TH_UP, graph=False)
+    b.stat("Replica set rolü", "max by (host) (mongodb_rs_myState{@T} or mongodb_mongod_replset_my_state{@T})", w=3,
+           legend="{{host}}", graph=False, th=steps(("blue", None)),
+           mappings=vmap({1: ("PRIMARY", "green"), 2: ("SECONDARY", "blue"), 7: ("ARBITER", "super-light-blue"),
+                          3: ("RECOVERING", "orange"), 8: ("DOWN", "red"), 0: ("STARTUP", "orange")}))
+    b.stat("Uptime", "max by (host) (mongodb_ss_uptime{@T} or mongodb_instance_uptime_seconds{@T})", unit="s", w=3,
+           legend="{{host}}", th=steps(("red", None), ("orange", 300), ("green", 3600)), graph=False)
+    b.stat("Bağlantı kullanımı",
+           '100 * max by (host) (mongodb_ss_connections{@T, conn_type="current"} or mongodb_connections{@T, state="current"})'
+           ' / (max by (host) (mongodb_ss_connections{@T, conn_type="current"} or mongodb_connections{@T, state="current"})'
+           ' + max by (host) (mongodb_ss_connections{@T, conn_type="available"} or mongodb_connections{@T, state="available"}))',
+           unit="percent", w=3, legend="{{host}}", th=TH_PCT)
+    b.stat("İşlem / sn", "sum by (host) (rate(mongodb_ss_opcounters{@T}[RATE]) or rate(mongodb_op_counters_total{@T}[RATE]))",
+           unit="ops", w=3, legend="{{host}}", color_mode="value")
+    b.stat("WiredTiger cache doluluğu",
+           "100 * max by (host) (mongodb_ss_wt_cache_bytes_currently_in_the_cache{@T}) / max by (host) (mongodb_ss_wt_cache_maximum_bytes_configured{@T})",
+           unit="percent", w=3, legend="{{host}}", th=steps(("green", None), ("orange", 90), ("red", 95)),
+           desc="%80'de eviction başlar, %95'te uygulama thread'leri eviction'a katılır ve gecikme artar.")
+    b.stat("Kuyrukta bekleyen işlem",
+           'max by (host) (mongodb_ss_globalLock_currentQueue{@T, count_type="total"} or mongodb_mongod_global_lock_current_queue{@T, type="total"})',
+           w=3, legend="{{host}}", th=steps(("green", None), ("orange", 10), ("red", 50)))
+    b.stat("Replikasyon gecikmesi", "max by (host) (mongodb_mongod_replset_member_replication_lag{@T})", unit="s", w=3,
+           legend="{{host}}", th=steps(("green", None), ("orange", 10), ("red", 60)),
+           desc="Eski/uyumlu metrik adı gerekir (Percona: --compatible-mode). Yeni adlarla aşağıdaki optime panelini kullanın.")
+
+    b.row("İşlemler ve Gecikme")
+    b.ts("İşlem türleri / sn",
+         [("sum by (host, legacy_op_type, type) (rate(mongodb_ss_opcounters{@T}[RATE]) or rate(mongodb_op_counters_total{@T}[RATE]))",
+           "{{host}} {{legacy_op_type}}{{type}}")], unit="ops", w=8)
+    b.ts("Replikasyon işlemleri (secondary'de uygulanan) / sn",
+         [("sum by (host, legacy_op_type, type) (rate(mongodb_ss_opcountersRepl{@T}[RATE]) or rate(mongodb_op_counters_repl_total{@T}[RATE]))",
+           "{{host}} {{legacy_op_type}}{{type}}")], unit="ops", w=8)
+    b.ts("Ortalama işlem gecikmesi",
+         [("sum by (host, op_type) (rate(mongodb_ss_opLatencies_latency{@T}[RATE])) / clamp_min(sum by (host, op_type) (rate(mongodb_ss_opLatencies_ops{@T}[RATE])), 0.001)",
+           "{{host}} {{op_type}}")], unit="µs", w=8, th=steps(("green", None), ("orange", 10000), ("red", 100000)),
+         desc="reads / writes / commands için ortalama süre (mikrosaniye).")
+    b.ts("Doküman işlemleri / sn",
+         [("sum by (host, doc_op_type, state) (rate(mongodb_ss_metrics_document{@T}[RATE]) or rate(mongodb_mongod_metrics_document_total{@T}[RATE]))",
+           "{{host}} {{doc_op_type}}{{state}}")], unit="ops", w=8)
+    b.ts("Taranan / dönen oranı (index verimliliği)",
+         [("sum by (host) (rate(mongodb_ss_metrics_queryExecutor_scannedObjects{@T}[RATE])) / clamp_min(sum by (host) (rate(mongodb_ss_metrics_document{@T, doc_op_type=\"returned\"}[RATE])), 0.001)",
+           "{{host}} doküman taranan/dönen"),
+          ("sum by (host) (rate(mongodb_ss_metrics_queryExecutor_scanned{@T}[RATE])) / clamp_min(sum by (host) (rate(mongodb_ss_metrics_document{@T, doc_op_type=\"returned\"}[RATE])), 0.001)",
+           "{{host}} index anahtarı taranan/dönen")], w=8, th=steps(("green", None), ("orange", 100), ("red", 1000)),
+         desc="Doküman taranan/dönen > 100: COLLSCAN veya seçici olmayan index. Profiler / explain() ile inceleyin.")
+    b.ts("Assert ve hata sayıları",
+         [("sum by (host, assert_type, type) (rate(mongodb_ss_asserts{@T}[RATE]) or rate(mongodb_asserts_total{@T}[RATE]))",
+           "{{host}} {{assert_type}}{{type}}")], unit="ops", w=8, th=TH_ZERO_BAD)
+
+    b.row("Bağlantılar, Kilitler, Cursor'lar")
+    b.ts("Bağlantılar",
+         [('max by (host, conn_type) (mongodb_ss_connections{@T, conn_type=~"current|active"})', "{{host}} {{conn_type}}"),
+          ('max by (host) (mongodb_connections{@T, state="current"})', "{{host}} current")], w=8)
+    b.ts("Global lock kuyruğu",
+         [('max by (host, count_type, type) (mongodb_ss_globalLock_currentQueue{@T, count_type=~"readers|writers"} or mongodb_mongod_global_lock_current_queue{@T, type=~"reader|writer"})',
+           "{{host}} {{count_type}}{{type}}")], w=8, th=steps(("green", None), ("orange", 10)))
+    b.ts("WiredTiger işlem bileti (kullanımda)",
+         [("max by (host, txn_rw_type) (mongodb_ss_wt_concurrentTransactions_out{@T})", "{{host}} {{txn_rw_type}} kullanımda"),
+          ("max by (host, txn_rw_type) (mongodb_ss_wt_concurrentTransactions_available{@T})", "{{host}} {{txn_rw_type}} boş")],
+         w=8, desc="Boş bilet 0'a inerse yeni işlemler kuyruğa girer (storage katmanı doygun).")
+    b.ts("Açık cursor ve zaman aşımı",
+         [('max by (host, csr_type) (mongodb_ss_metrics_cursor_open{@T, csr_type=~"total|noTimeout|pinned"})', "{{host}} açık {{csr_type}}"),
+          ("sum by (host) (rate(mongodb_ss_metrics_cursor_timedOut{@T}[RATE]))", "{{host}} timeout/sn")], w=12,
+         desc="noTimeout cursor'lar kapanmazsa bellek tüketir.")
+    b.ts("Ağ trafiği",
+         [("sum by (host) (rate(mongodb_ss_network_bytesIn{@T}[RATE]))", "{{host}} gelen"),
+          ("sum by (host) (rate(mongodb_ss_network_bytesOut{@T}[RATE]))", "{{host}} giden")], unit="Bps", w=12)
+
+    b.row("WiredTiger ve Bellek")
+    b.ts("WiredTiger cache",
+         [("max by (host) (mongodb_ss_wt_cache_bytes_currently_in_the_cache{@T})", "{{host}} kullanılan"),
+          ("max by (host) (mongodb_ss_wt_cache_tracked_dirty_bytes_in_the_cache{@T})", "{{host}} dirty"),
+          ("max by (host) (mongodb_ss_wt_cache_maximum_bytes_configured{@T})", "{{host}} maksimum")], unit="bytes", w=8,
+         desc="Dirty oranı %20'yi aşarsa uygulama thread'leri yazmaları beklemeye başlar.")
+    b.ts("Cache'e diskten okunan / diske yazılan",
+         [("sum by (host) (rate(mongodb_ss_wt_cache_bytes_read_into_cache{@T}[RATE]))", "{{host}} okunan"),
+          ("sum by (host) (rate(mongodb_ss_wt_cache_bytes_written_from_cache{@T}[RATE]))", "{{host}} yazılan")],
+         unit="Bps", w=8, desc="Sürekli yüksek okuma: çalışma kümesi cache'e sığmıyor.")
+    b.ts("Süreç belleği",
+         [('max by (host) (mongodb_ss_mem_resident{@T} * 1048576 or mongodb_memory{@T, type="resident"} * 1048576)', "{{host}} resident"),
+          ('max by (host) (mongodb_ss_mem_virtual{@T} * 1048576 or mongodb_memory{@T, type="virtual"} * 1048576)', "{{host}} virtual")],
+         unit="bytes", w=8)
+
+    b.row("Replica Set")
+    b.stat("Üye durumları",
+           "max by (host, member_idx, member_state) (mongodb_rs_members_state{@T})", w=12, h=6,
+           legend="{{host}} → üye {{member_idx}}", graph=False, th=steps(("blue", None)),
+           mappings=vmap({1: ("PRIMARY", "green"), 2: ("SECONDARY", "blue"), 7: ("ARBITER", "super-light-blue"),
+                          3: ("RECOVERING", "orange"), 8: ("DOWN", "red"), 6: ("UNKNOWN", "red")}))
+    b.ts("Üye optime farkı (en ileri üyeye göre)",
+         ["max by (host) (mongodb_rs_members_optimeDate{@T}) - on (host) group_right mongodb_rs_members_optimeDate{@T}"],
+         unit="ms", w=12, th=steps(("green", None), ("orange", 10000), ("red", 60000)),
+         desc="Her üyenin optime'ı ile en ileri üye arasındaki fark (ms). Yeni Percona adlarıyla replikasyon gecikmesi.")
+    b.ts("Oplog penceresi (saat)",
+         [("(max by (host) (mongodb_mongod_replset_oplog_head_timestamp{@T}) - max by (host) (mongodb_mongod_replset_oplog_tail_timestamp{@T})) / 3600", "{{host}}")],
+         unit="h", w=12, th=steps(("red", None), ("orange", 12), ("green", 24)),
+         desc="Bir secondary bu süreden uzun koparsa initial sync gerekir. 24 saatin altı riskli. (Eski/uyumlu ad gerekir.)")
+    b.ts("Elections (24 saat)",
+         [("increase(mongodb_ss_electionMetrics_electionTimeout_called{@T}[24h]) + increase(mongodb_ss_electionMetrics_stepUpCmd_called{@T}[24h])", "{{host}}")],
+         w=12, th=TH_ZERO_BAD, bars=True, desc="Seçim (election) = primary değişimi. Planlı değilse ağ / node sorunları.")
+
+    b.row("Veritabanları (dbstats collector)")
+    b.bars("Veri boyutu", "sum by (host, database) (mongodb_dbstats_dataSize{@T, @D})", "{{host}} {{database}}",
+           unit="bytes", w=8, desc="--collector.dbstats gerekir.")
+    b.bars("Index boyutu", "sum by (host, database) (mongodb_dbstats_indexSize{@T, @D})", "{{host}} {{database}}",
+           unit="bytes", w=8, desc="Index'lerin toplamı WiredTiger cache'e sığmalı.")
+    b.bars("Depolama / veri oranı (sıkıştırma + boş alan)",
+           "sum by (host, database) (mongodb_dbstats_storageSize{@T, @D}) / sum by (host, database) (mongodb_dbstats_dataSize{@T, @D})",
+           "{{host}} {{database}}", unit="none", w=8)
+
+    haproxy_rows(b)
+    os_rows(b)
+    service_rows(b, "mongod.*|mongos.*|mongodb.*", "mongod.*|mongos.*")
+    return b
+
+
+# --------------------------------------------------------------------------- #
+# Couchbase 7.6 (yerleşik /metrics)
 # --------------------------------------------------------------------------- #
 def couchbase():
-    b = Board("dba-couchbase-overview", "Couchbase 7.6 - Genel Bakış (DBA)", ["couchbase", "dba-toolkit"],
-              "Couchbase Server 7.6 yerleşik Prometheus metrikleriyle küme, bucket, XDCR, Query ve Index görünümü.",
-              {"@I": 'instance=~"$instance"', "@B": 'bucket=~"$bucket"'})
-    b.var_datasource()
-    b.var_query("instance", "Node", "label_values(sys_mem_total, instance)")
-    b.var_query("bucket", "Bucket", 'label_values(kv_curr_items{instance=~"$instance"}, bucket)')
+    b = Board("dba-couchbase-overview", "Couchbase 7.6 - Detaylı (DBA)", ["couchbase", "dba-toolkit"],
+              "Couchbase Server yerleşik Prometheus metrikleri + node/systemd/process exporter. Değişkenler: job → cluster → instance → host → database (bucket).",
+              {"@D": 'bucket=~"$database"'})
+    b.chain("sys_mem_total", 'kv_curr_items{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "bucket")
 
     b.row("Küme Durumu")
-    b.stat("Raporlayan Node", "count(sys_mem_total{@I})", w=3, color_mode="value",
-           desc="Prometheus'a metrik gönderen node sayısı. Beklenenden azsa node veya scrape sorunu var.")
-    b.stat("Rebalance", "max(cm_rebalance_in_progress)", w=4,
-           mappings=vmap({0: ("Yok", "green"), 1: ("DEVAM EDİYOR", "orange")}),
-           th=steps(("green", None), ("orange", 1)),
-           desc="Sadece orchestrator node bu metriği raporlar.")
-    b.stat("CPU (en yüksek node)", "max(sys_cpu_utilization_rate{@I})", unit="percent", w=4,
-           th=steps(("green", None), ("orange", 70), ("red", 85)))
-    b.stat("Boş RAM (en düşük node)", "min(100 * sys_mem_actual_free{@I} / sys_mem_total{@I})",
-           unit="percent", w=4, th=steps(("red", None), ("orange", 10), ("green", 20)))
-    b.stat("Temp OOM (son 5 dk)", "sum(increase(kv_ep_tmp_oom_errors{@I, @B}[5m]))", w=3,
-           th=steps(("green", None), ("red", 1)),
-           desc="0 olmalı. Artıyorsa bucket memory quota yetersiz; istemciler TMPFAIL alıyor.")
-    b.stat("Disk Yazma Kuyruğu", "sum(kv_ep_queue_size{@I, @B}) + sum(kv_ep_flusher_todo{@I, @B})", w=3,
-           th=steps(("green", None), ("orange", 100000), ("red", 1000000)),
-           desc="Diske yazılmayı bekleyen item sayısı. Sürekli artıyorsa disk I/O yetişmiyor.")
-    b.stat("XDCR Bekleyen Değişiklik", "sum(xdcr_changes_left_total{@I})", w=3,
-           th=steps(("green", None), ("orange", 10000), ("red", 100000)),
-           desc="Hedef kümeye henüz gönderilmemiş mutasyon sayısı.")
+    b.stat("Raporlayan node", "count(sys_mem_total{@T})", w=3, color_mode="value", graph=False)
+    b.stat("Rebalance", "max(cm_rebalance_in_progress{@T})", w=3,
+           mappings=vmap({0: ("Yok", "green"), 1: ("DEVAM EDİYOR", "orange")}), th=steps(("green", None), ("orange", 1)), graph=False)
+    b.stat("CPU (node)", "sys_cpu_utilization_rate{@T}", unit="percent", w=6, legend="{{host}}", th=TH_PCT)
+    b.stat("Boş RAM (node)", "100 * sys_mem_actual_free{@T} / sys_mem_total{@T}", unit="percent", w=6, legend="{{host}}",
+           th=steps(("red", None), ("orange", 10), ("green", 20)))
+    b.stat("Temp OOM (5 dk)", "sum(increase(kv_ep_tmp_oom_errors{@T, @D}[5m]))", w=3, th=TH_ZERO_BAD, graph=False)
+    b.stat("XDCR bekleyen", "sum(xdcr_changes_left_total{@T})", w=3, th=steps(("green", None), ("orange", 10000), ("red", 100000)))
 
     b.row("Bucket Performansı")
-    b.ts("İşlem / sn (Bucket Bazında)",
-         [("sum by (bucket) (rate(kv_ops{@I, @B}[RATE]))", "{{bucket}}")], unit="ops")
-    b.ts("Bellek Kullanımı (Quota %)",
-         [("100 * sum by (bucket) (kv_mem_used_bytes{@I, @B}) / sum by (bucket) (kv_ep_max_size{@I, @B})",
-           "{{bucket}} kullanım"),
-          ("100 * sum by (bucket) (kv_ep_mem_high_wat{@I, @B}) / sum by (bucket) (kv_ep_max_size{@I, @B})",
-           "{{bucket}} high water")],
-         unit="percent", maxv=100,
-         desc="Kullanım high water mark'a ulaşınca ejection başlar; quota'ya yaklaşınca Temp OOM görülür.")
-    b.ts("Active Resident Ratio",
-         [('avg by (bucket) (kv_vb_perc_mem_resident_ratio{@I, @B, state="active"})', "{{bucket}}")],
-         unit="percent", w=8, maxv=100, th=steps(("red", None), ("orange", 20), ("green", 50)),
-         desc="Aktif item'ların bellekte tutulma oranı. Düşükse okumalar diske gider. 'No data' ise Explore'da 'resident' araması yapıp metrik adını kontrol edin.")
-    b.ts("Cache Miss Oranı",
-         [('100 * sum by (bucket) (rate(kv_ops{@I, @B, op="get", result="miss"}[RATE]))'
-           ' / clamp_min(sum by (bucket) (rate(kv_ops{@I, @B, op="get"}[RATE])), 0.0001)', "{{bucket}}")],
-         unit="percent", w=8, th=steps(("green", None), ("orange", 5), ("red", 20)),
-         desc="Bulunamayan key okumaları (get miss). Uygulama mantığına göre normal değeri farklıdır; ani değişime bakın.")
-    b.ts("Disk Yazma Kuyruğu (Bucket Bazında)",
-         [("sum by (bucket) (kv_ep_queue_size{@I, @B}) + sum by (bucket) (kv_ep_flusher_todo{@I, @B})", "{{bucket}}")],
-         w=8)
-    b.ts("Item Sayısı", [("sum by (bucket) (kv_curr_items{@I, @B})", "{{bucket}}")], w=8)
-    b.ts("Ejection / sn", [("sum by (bucket) (rate(kv_ep_num_value_ejects{@I, @B}[RATE]))", "{{bucket}}")],
-         unit="ops", w=8, desc="Bellek baskısı nedeniyle bellekten çıkarılan değerler.")
-    b.ts("Temp OOM / sn", [("sum by (bucket) (rate(kv_ep_tmp_oom_errors{@I, @B}[RATE]))", "{{bucket}}")],
-         unit="ops", w=8, th=steps(("green", None), ("red", 0.001)))
-    b.ts("Bucket Disk Boyutu", [("sum by (bucket) (couch_docs_actual_disk_size{@I, @B})", "{{bucket}}")],
-         unit="bytes", desc="Fragmantasyon nedeniyle büyüyorsa compaction ayarlarını kontrol edin.")
-    b.ts("KV Bağlantıları", [("max by (instance) (kv_curr_connections{@I})", "{{instance}}")])
+    b.ts("İşlem / sn (bucket)", [("sum by (bucket) (rate(kv_ops{@T, @D}[RATE]))", "{{bucket}}")], unit="ops", w=8)
+    b.ts("İşlem türleri / sn", [('sum by (op) (rate(kv_ops{@T, @D}[RATE]))', "{{op}}")], unit="ops", w=8)
+    b.ts("Bellek kullanımı (quota %)",
+         [("100 * sum by (bucket) (kv_mem_used_bytes{@T, @D}) / sum by (bucket) (kv_ep_max_size{@T, @D})", "{{bucket}} kullanım"),
+          ("100 * sum by (bucket) (kv_ep_mem_high_wat{@T, @D}) / sum by (bucket) (kv_ep_max_size{@T, @D})", "{{bucket}} high water")],
+         unit="percent", w=8, maxv=100)
+    b.ts("Active resident ratio",
+         [('avg by (bucket) (kv_vb_perc_mem_resident_ratio{@T, @D, state="active"})', "{{bucket}}")],
+         unit="percent", w=8, maxv=100, th=steps(("red", None), ("orange", 20), ("green", 50)))
+    b.ts("Cache miss oranı",
+         [('100 * sum by (bucket) (rate(kv_ops{@T, @D, op="get", result="miss"}[RATE])) / clamp_min(sum by (bucket) (rate(kv_ops{@T, @D, op="get"}[RATE])), 0.0001)',
+           "{{bucket}}")], unit="percent", w=8)
+    b.ts("Diskten getirilen (bg fetch) / sn", [("sum by (bucket) (rate(kv_ep_bg_fetched{@T, @D}[RATE]))", "{{bucket}}")],
+         unit="ops", w=8, desc="Bellekte olmayıp diskten okunan item'lar. Resident ratio düştükçe artar.")
+    b.ts("Disk yazma kuyruğu", [("sum by (bucket) (kv_ep_queue_size{@T, @D}) + sum by (bucket) (kv_ep_flusher_todo{@T, @D})", "{{bucket}}")], w=8)
+    b.ts("Ejection ve Temp OOM / sn",
+         [("sum by (bucket) (rate(kv_ep_num_value_ejects{@T, @D}[RATE]))", "{{bucket}} ejection"),
+          ("sum by (bucket) (rate(kv_ep_tmp_oom_errors{@T, @D}[RATE]))", "{{bucket}} temp OOM")], unit="ops", w=8)
+    b.ts("Item sayısı", [("sum by (bucket) (kv_curr_items{@T, @D})", "{{bucket}}")], w=8)
+    b.ts("Bucket disk boyutu", [("sum by (bucket) (couch_docs_actual_disk_size{@T, @D})", "{{bucket}}")], unit="bytes", w=12)
+    b.ts("KV bağlantıları", [("max by (host) (kv_curr_connections{@T})", "{{host}}")], w=12)
 
-    b.row("Node Kaynakları")
-    b.ts("CPU Kullanımı", [("sys_cpu_utilization_rate{@I}", "{{instance}}")], unit="percent", maxv=100,
-         th=steps(("green", None), ("orange", 70), ("red", 85)),
-         desc="7.6'da deprecated ama hâlâ yayınlanıyor; 8.0 geçişinde sys_cpu_host_seconds_total'a geçilmeli.")
-    b.ts("Kullanılabilir RAM", [("sys_mem_actual_free{@I}", "{{instance}} boş"),
-                                ("sys_mem_total{@I}", "{{instance}} toplam")], unit="bytes")
+    b.row("XDCR, Query, Index")
+    b.ts("XDCR bekleyen değişiklikler", [("xdcr_changes_left_total{@T}", "")], w=8)
+    b.ts("N1QL istek / sn",
+         [("sum(rate(n1ql_requests{@T}[RATE]))", "toplam"), ("sum(rate(n1ql_requests_1000ms{@T}[RATE]))", "> 1 sn"),
+          ("sum(rate(n1ql_requests_5000ms{@T}[RATE]))", "> 5 sn")], unit="reqps", w=8)
+    b.ts("Ortalama sorgu süresi",
+         [("sum(rate(n1ql_request_time{@T}[RATE])) / clamp_min(sum(rate(n1ql_requests{@T}[RATE])), 0.0001) / 1e9", "ortalama")],
+         unit="s", w=8)
+    b.ts("Index bellek kullanımı (%)",
+         [("100 * max by (host) (index_memory_used_total{@T}) / max by (host) (index_memory_quota{@T})", "{{host}}")],
+         unit="percent", w=12, maxv=100, th=steps(("green", None), ("orange", 80), ("red", 90)))
+    b.ts("Index bekleyen mutasyon", [("sum by (host) (index_num_docs_pending{@T})", "{{host}}")], w=12)
 
-    b.row("XDCR")
-    b.ts("XDCR Bekleyen Değişiklikler", [("xdcr_changes_left_total{@I}", "")], w=24,
-         desc="Replikasyon başına bekleyen mutasyon. Sürekli artış: hedef küme/ağ yetişemiyor veya replikasyon durmuş.")
+    os_rows(b)
+    service_rows(b, "couchbase.*", "beam.smp|memcached|indexer|cbq-engine|goxdcr|projector")
+    return b
 
-    b.row("Query ve Index")
-    b.ts("N1QL İstek / sn",
-         [("sum(rate(n1ql_requests{@I}[RATE]))", "toplam"),
-          ("sum(rate(n1ql_requests_1000ms{@I}[RATE]))", "> 1 sn süren")], unit="reqps", w=6)
-    b.ts("Ortalama Sorgu Süresi",
-         [("sum(rate(n1ql_request_time{@I}[RATE])) / clamp_min(sum(rate(n1ql_requests{@I}[RATE])), 0.0001) / 1e9",
-           "ortalama")], unit="s", w=6, desc="n1ql_request_time nanosaniye cinsinden sayaçtır.")
-    b.ts("Index Bellek Kullanımı (%)",
-         [("100 * max by (instance) (index_memory_used_total{@I}) / max by (instance) (index_memory_quota{@I})",
-           "{{instance}}")], unit="percent", w=6, maxv=100,
-         th=steps(("green", None), ("orange", 80), ("red", 90)))
-    b.ts("Index Bekleyen Mutasyon",
-         [("sum by (instance) (index_num_docs_pending{@I})", "{{instance}}")], w=6,
-         desc="Index'lerin henüz işlemediği değişiklikler. Artıyorsa sorgular güncel olmayan sonuç döner (scan_consistency).")
+
+# --------------------------------------------------------------------------- #
+# Tüm veritabanları tek sayfa (fleet)
+# --------------------------------------------------------------------------- #
+def fleet():
+    b = Board("dba-fleet-overview", "Tüm Veritabanları - Tek Sayfa (DBA)", ["fleet", "dba-toolkit"],
+              "PostgreSQL, MySQL, MongoDB, Couchbase, HAProxy, Patroni ve OS durumunu tek ekranda gösterir. Değişkenler: job → cluster → instance → host.")
+    b.var_datasource()
+    b.var_query("job", "Job", 'label_values(up{db_type!=""}, job)')
+    b.var_query("cluster", "Cluster", 'label_values(up{job=~"$job"}, cluster)')
+    b.var_query("instance", "Instance", 'label_values(up{job=~"$job", cluster=~"$cluster"}, instance)')
+    b.var_query("host", "Host", 'label_values(up{job=~"$job", cluster=~"$cluster", instance=~"$instance"}, host)')
+    UPS = '{job=~"$job", cluster=~"$cluster", instance=~"$instance", db_type!=""}'
+
+    b.row("Envanter ve Erişilebilirlik")
+    b.stat("Çalışan hedefler (db_type)", "count by (db_type) (up" + UPS + " == 1)", w=8, h=5, legend="{{db_type}}",
+           color_mode="value", graph=False, th=steps(("green", None)))
+    b.stat("Erişilemeyen hedef", "count(up" + UPS + " == 0) or vector(0)", w=4, h=5, th=TH_ZERO_BAD, graph=False,
+           desc="Prometheus'un scrape edemediği DB exporter hedefleri. 0 olmalı.")
+    b.stat("Erişilemeyen OS hedefi", 'count(up{host=~"$host", exporter=~"node|windows"} == 0) or vector(0)', w=4, h=5,
+           th=TH_ZERO_BAD, graph=False)
+    b.stat("Failed systemd unit", 'count((systemd_unit_state{host=~"$host", state="failed"} == 1) or (node_systemd_unit_state{host=~"$host", state="failed"} == 1)) or vector(0)',
+           w=4, h=5, th=TH_ZERO_BAD, graph=False)
+    b.stat("DOWN HAProxy backend sunucusu",
+           'count((haproxy_server_status{cluster=~"$cluster", role="haproxy", state="UP"} == 0) or (haproxy_server_up{cluster=~"$cluster", role="haproxy"} == 0)) or vector(0)',
+           w=4, h=5, th=TH_ZERO_BAD, graph=False)
+    b.table("Tüm hedefler (DOWN olanlar üstte)", [("up" + UPS, "Durum")],
+            ["db_type", "env", "cluster", "role", "host", "instance", "job", "exporter", "os"], h=10,
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP}}, sort=("Durum", False))
+
+    b.row("PostgreSQL")
+    b.table("PostgreSQL instance'ları",
+            [("max by (cluster, host, instance) (pg_up{@T})", "Durum"),
+             ("max by (cluster, host, instance) (pg_replication_is_replica{@T})", "Rol"),
+             ("100 * sum by (cluster, host, instance) (pg_stat_database_numbackends{@T}) / max by (cluster, host, instance) (pg_settings_max_connections{@T})", "Bağlantı %"),
+             ("max by (cluster, host, instance) (pg_stat_activity_max_tx_duration{@T})", "En uzun tx"),
+             ("max by (cluster, host, instance) (pg_replication_lag_seconds{@T} or pg_replication_lag{@T})", "Replika gecikmesi"),
+             ("100 * sum by (cluster, host, instance) (rate(pg_stat_database_blks_hit{@T}[15m])) / clamp_min(sum by (cluster, host, instance) (rate(pg_stat_database_blks_hit{@T}[15m]) + rate(pg_stat_database_blks_read{@T}[15m])), 0.001)", "Cache hit %"),
+             ("count by (cluster, host, instance) (pg_replication_slot_slot_is_active{@T} == 0)", "Pasif slot")],
+            ["cluster", "host", "instance"], h=8,
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP},
+                  "Rol": {"map": vmap({0: ("PRIMARY", "green"), 1: ("REPLICA", "blue")}), "th": steps(("blue", None))},
+                  "Bağlantı %": {"unit": "percent", "decimals": 0, "th": TH_PCT},
+                  "En uzun tx": {"unit": "s", "th": steps(("green", None), ("orange", 300), ("red", 1800))},
+                  "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 30), ("red", 300))},
+                  "Cache hit %": {"unit": "percent", "decimals": 2, "th": steps(("red", None), ("orange", 95), ("green", 99))},
+                  "Pasif slot": {"th": TH_ZERO_BAD}})
+    b.stat("Patroni: leader rolleri", 'max by (scope, host) (patroni_primary{host=~"$host"} or patroni_master{host=~"$host"})',
+           w=12, h=5, legend="{{scope}} {{host}}", graph=False, th=steps(("blue", None)),
+           mappings=vmap({0: ("REPLICA", "blue"), 1: ("LEADER", "green")}))
+    b.stat("Patroni: leader'sız cluster / pause",
+           ['max by (scope) (patroni_cluster_unlocked{host=~"$host"})', 'max by (scope) (patroni_is_paused{host=~"$host"})'],
+           w=12, h=5, graph=False, th=TH_ZERO_BAD,
+           mappings=vmap({0: ("OK", "green"), 1: ("SORUN", "red")}),
+           desc="Birinci değer: cluster unlocked (leader yok); ikinci değer: pause modu (otomatik failover kapalı).")
+
+    b.row("MySQL")
+    b.table("MySQL instance'ları",
+            [("max by (cluster, host, instance) (mysql_up{@T})", "Durum"),
+             ("max by (cluster, host, instance) (mysql_global_variables_read_only{@T})", "read_only"),
+             ("100 * max by (cluster, host, instance) (mysql_global_status_threads_connected{@T}) / max by (cluster, host, instance) (mysql_global_variables_max_connections{@T})", "Bağlantı %"),
+             ("max by (cluster, host, instance) (mysql_global_status_threads_running{@T})", "Çalışan thread"),
+             ("max by (cluster, host, instance) (mysql_slave_status_seconds_behind_master{@T} or mysql_slave_status_seconds_behind_source{@T})", "Replika gecikmesi"),
+             ("sum by (cluster, host, instance) (rate(mysql_global_status_slow_queries{@T}[15m]))", "Yavaş sorgu/sn")],
+            ["cluster", "host", "instance"], h=8,
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP},
+                  "read_only": {"map": vmap({0: ("YAZILABİLİR", "green"), 1: ("READ ONLY", "blue")}), "th": steps(("blue", None))},
+                  "Bağlantı %": {"unit": "percent", "decimals": 0, "th": TH_PCT},
+                  "Çalışan thread": {"th": steps(("green", None), ("orange", 20), ("red", 50))},
+                  "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 30), ("red", 300))},
+                  "Yavaş sorgu/sn": {"decimals": 2, "th": steps(("green", None), ("orange", 1), ("red", 5))}})
+
+    b.row("MongoDB")
+    b.table("MongoDB instance'ları",
+            [("max by (cluster, host, instance) (mongodb_up{@T})", "Durum"),
+             ("max by (cluster, host, instance) (mongodb_rs_myState{@T} or mongodb_mongod_replset_my_state{@T})", "Rol"),
+             ('max by (cluster, host, instance) (mongodb_ss_connections{@T, conn_type="current"} or mongodb_connections{@T, state="current"})', "Bağlantı"),
+             ("100 * max by (cluster, host, instance) (mongodb_ss_wt_cache_bytes_currently_in_the_cache{@T}) / max by (cluster, host, instance) (mongodb_ss_wt_cache_maximum_bytes_configured{@T})", "WT cache %"),
+             ('max by (cluster, host, instance) (mongodb_ss_globalLock_currentQueue{@T, count_type="total"} or mongodb_mongod_global_lock_current_queue{@T, type="total"})', "Kuyruk"),
+             ("max by (cluster, host, instance) (mongodb_mongod_replset_member_replication_lag{@T})", "Replika gecikmesi")],
+            ["cluster", "host", "instance"], h=8,
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP},
+                  "Rol": {"map": vmap({1: ("PRIMARY", "green"), 2: ("SECONDARY", "blue"), 7: ("ARBITER", "super-light-blue"), 8: ("DOWN", "red")}),
+                          "th": steps(("blue", None))},
+                  "WT cache %": {"unit": "percent", "decimals": 0, "th": steps(("green", None), ("orange", 90), ("red", 95))},
+                  "Kuyruk": {"th": steps(("green", None), ("orange", 10), ("red", 50))},
+                  "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 10), ("red", 60))}})
+
+    b.row("Couchbase")
+    b.table("Couchbase node'ları",
+            [("max by (cluster, host, instance) (sys_cpu_utilization_rate{@T})", "CPU %"),
+             ("100 * max by (cluster, host, instance) (sys_mem_actual_free{@T}) / max by (cluster, host, instance) (sys_mem_total{@T})", "Boş RAM %"),
+             ("sum by (cluster, host, instance) (rate(kv_ops{@T}[15m]))", "KV işlem/sn"),
+             ("sum by (cluster, host, instance) (increase(kv_ep_tmp_oom_errors{@T}[1h]))", "Temp OOM (1 sa)"),
+             ("sum by (cluster, host, instance) (kv_ep_queue_size{@T})", "Disk kuyruğu")],
+            ["cluster", "host", "instance"], h=8,
+            cols={"CPU %": {"unit": "percent", "decimals": 0, "th": TH_PCT},
+                  "Boş RAM %": {"unit": "percent", "decimals": 0, "th": steps(("red", None), ("orange", 10), ("green", 20))},
+                  "KV işlem/sn": {"decimals": 0},
+                  "Temp OOM (1 sa)": {"decimals": 0, "th": TH_ZERO_BAD},
+                  "Disk kuyruğu": {"th": steps(("green", None), ("orange", 100000), ("red", 1000000))}})
+
+    b.row("İşletim Sistemi (tüm host'lar)")
+    b.bars("CPU kullanımı - en yüksek 15 host",
+           'topk(15, 100 * (1 - avg by (host) (rate(node_cpu_seconds_total{host=~"$host", mode="idle"}[5m]))))', "{{host}}",
+           unit="percent", w=8, th=TH_PCT, maxv=100)
+    b.bars("RAM kullanımı - en yüksek 15 host",
+           'topk(15, 100 * (1 - node_memory_MemAvailable_bytes{host=~"$host"} / node_memory_MemTotal_bytes{host=~"$host"}))', "{{host}}",
+           unit="percent", w=8, th=steps(("green", None), ("orange", 85), ("red", 95)), maxv=100)
+    b.bars("Disk doluluğu - en dolu 15 mount point",
+           'topk(15, 100 * (1 - node_filesystem_avail_bytes{host=~"$host", ' + FS_FILTER + '} / node_filesystem_size_bytes{host=~"$host", ' + FS_FILTER + '}))',
+           "{{host}} {{mountpoint}}", unit="percent", w=8, th=TH_PCT_DISK, maxv=100)
+    b.bars("24 saat içinde dolacak diskler (tahmini boş alan)",
+           'bottomk(15, predict_linear(node_filesystem_avail_bytes{host=~"$host", ' + FS_FILTER + '}[6h], 86400) < 0)',
+           "{{host}} {{mountpoint}}", unit="bytes", w=12, th=steps(("red", None)),
+           desc="Boş görünmesi iyidir: hiçbir disk 24 saat içinde dolmuyor.")
+    b.bars("Disk yazma gecikmesi - en yüksek 15 (ms)",
+           'topk(15, 1000 * rate(node_disk_write_time_seconds_total{host=~"$host", ' + DISK_FILTER + '}[5m]) / clamp_min(rate(node_disk_writes_completed_total{host=~"$host", ' + DISK_FILTER + '}[5m]), 0.001))',
+           "{{host}} {{device}}", unit="ms", w=12, th=steps(("green", None), ("orange", 10), ("red", 50)))
     return b
 
 
 def main():
     out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "grafana", "dashboards")
     os.makedirs(out_dir, exist_ok=True)
-    for name, fn in (("mysql-overview", mysql), ("postgresql-overview", postgresql),
-                     ("couchbase-overview", couchbase)):
+    for name, fn in (("fleet-overview", fleet), ("postgresql-overview", postgresql), ("mysql-overview", mysql),
+                     ("mongodb-overview", mongodb), ("couchbase-overview", couchbase)):
         path = os.path.join(out_dir, name + ".json")
         board = fn()
         board.dump(path)

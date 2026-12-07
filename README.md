@@ -46,13 +46,34 @@ python3 mysql_slowlog_report.py /var/lib/mysql/*-slow.log --since "2026-11-30 08
 
 ### 3. Grafana dashboard'ları (Prometheus)
 
-| Dashboard | Exporter |
+| Dashboard | İçerik |
 |---|---|
-| [mysql-overview.json](grafana/dashboards/mysql-overview.json) | mysqld_exporter |
-| [postgresql-overview.json](grafana/dashboards/postgresql-overview.json) | postgres_exporter (`--auto-discover-databases` önerilir) |
-| [couchbase-overview.json](grafana/dashboards/couchbase-overview.json) | Couchbase 7.x yerleşik `:8091/metrics` |
+| [fleet-overview.json](grafana/dashboards/fleet-overview.json) | **Tüm veritabanları tek sayfada:** hedef envanteri ve DOWN olanlar, PostgreSQL / MySQL / MongoDB / Couchbase instance özet tabloları, Patroni leader durumu, failed systemd unit'leri, DOWN HAProxy sunucuları, en dolu diskler ve 24 saatte dolacak diskler |
+| [postgresql-overview.json](grafana/dashboards/postgresql-overview.json) | Genel durum, pg_settings tablosu, trafik, I/O ve checkpoint, replikasyon/WAL/slot, vacuum-bloat-seq scan, wraparound, pg_stat_statements, **Patroni**, **HAProxy**, **OS**, **systemd/process** |
+| [mysql-overview.json](grafana/dashboards/mysql-overview.json) | Genel durum, konfig tablosu, komutlar, tam tarama göstergeleri (handler, select_scan, full_join), InnoDB (row ops, redo, history list, wait_free), replikasyon, şema/tablo boyutları, **HAProxy**, **OS**, **systemd/process** |
+| [mongodb-overview.json](grafana/dashboards/mongodb-overview.json) | Genel durum, opcounter ve gecikme, taranan/dönen oranı, global lock ve WiredTiger bilet/cache, replica set üye durumu, optime farkı, oplog penceresi, election'lar, dbstats, **HAProxy**, **OS**, **systemd/process** |
+| [couchbase-overview.json](grafana/dashboards/couchbase-overview.json) | Küme, bucket performansı (resident ratio, bg fetch, cache miss, ejection, Temp OOM), XDCR, N1QL, Index, **OS**, **systemd/process** |
 
-**İçe aktarma:** GitHub'da JSON'u aç → **Copy raw file** → Grafana → *Dashboards → New → Import* → yapıştır → **Load** → Prometheus veri kaynağını seç.
+**Label modeli:** Her target'ta `cluster`, `role` (db / haproxy), `env`, `os`, `db_type`, `exporter`, `host` (IP) label'ları beklenir.
+
+**Değişken zinciri (tüm dashboard'larda aynı):** `job → cluster → instance → host → database`
+- DB metrikleri `job`, `cluster` ve `instance` ile filtrelenir.
+- OS (node/windows exporter), systemd, process ve Patroni metrikleri **`host` label'ı** ile eşleşir, çünkü job'ları farklıdır.
+- HAProxy metrikleri `cluster` + `role="haproxy"` ile eşleşir.
+- `database` değişkeni PostgreSQL'de `datname`, MySQL'de `schema`, MongoDB'de `database`, Couchbase'de `bucket` label'ıdır.
+
+**Exporter notları:**
+
+| Kaynak | Gerekli / önerilen ayar |
+|---|---|
+| postgres_exporter | `--auto-discover-databases`. İsteğe bağlı collector'lar: `stat_statements`, `database_wraparound`, `wal`, `replication_slot` |
+| mysqld_exporter | Şema paneli için `--collect.info_schema.tables`, history list için `--collect.info_schema.innodb_metrics` |
+| mongodb_exporter (Percona) | Yeni (`mongodb_ss_*`, `mongodb_rs_*`) ve eski (`mongodb_mongod_*`) adların ikisi de desteklenir. dbstats paneli için `--collector.dbstats`; replikasyon gecikmesi ve oplog penceresi için `--compatible-mode` |
+| HAProxy | HAProxy 2.x yerleşik `/metrics` veya eski haproxy_exporter (ikisi de desteklenir) |
+| Patroni | Patroni REST API `/metrics` (2.1+) |
+| systemd / process | prometheus-community systemd_exporter (veya node_exporter systemd collector), ncabatoff process-exporter |
+
+**İçe aktarma:** GitHub'da JSON'u aç → **Copy raw file** → Grafana → *Dashboards → New → Import* → yapıştır → **Load** → Prometheus veri kaynağını seç. Dashboard'ların sağ üstündeki **DBA Dashboard'ları** menüsü, seçili değişkenleri koruyarak diğer dashboard'lara geçer.
 
 ### 4. Prometheus alert kuralları
 
