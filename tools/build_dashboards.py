@@ -18,6 +18,7 @@ Dashboard değişken zinciri:  job -> cluster -> instance -> host -> database
 """
 import json
 import os
+import sys
 
 DS = {"type": "prometheus", "uid": "${datasource}"}
 RATE = "$__rate_interval"
@@ -1117,8 +1118,18 @@ def fleet():
 def main():
     out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "grafana", "dashboards")
     os.makedirs(out_dir, exist_ok=True)
-    for name, fn in (("fleet-overview", fleet), ("postgresql-overview", postgresql), ("mysql-overview", mysql),
-                     ("mongodb-overview", mongodb), ("couchbase-overview", couchbase)):
+    """Kullanım: python3 tools/build_dashboards.py mysql   -> sadece mysql-overview.json
+                 python3 tools/build_dashboards.py all     -> hepsi
+    Ortak fonksiyonlar (OS, servis) tüm dashboard'larda kullanılır; bir DB üzerinde çalışırken
+    diğer JSON'lar istemeden değişmesin diye hedef açıkça verilir."""
+    boards = (("fleet-overview", fleet), ("postgresql-overview", postgresql), ("mysql-overview", mysql),
+              ("mongodb-overview", mongodb), ("couchbase-overview", couchbase))
+    wanted = [a.lower() for a in sys.argv[1:]]
+    if not wanted:
+        sys.exit("Hedef verin: " + " | ".join(n.split("-")[0] for n, _ in boards) + " | all")
+    for name, fn in boards:
+        if "all" not in wanted and name.split("-")[0] not in wanted:
+            continue
         path = os.path.join(out_dir, name + ".json")
         board = fn()
         board.dump(path)

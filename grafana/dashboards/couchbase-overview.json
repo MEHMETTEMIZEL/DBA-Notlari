@@ -3911,16 +3911,16 @@
       }
     },
     {
-      "type": "table",
-      "title": "Exporter kapsamı — seçili host'larda hangi exporter'lar var?",
-      "description": "Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.",
+      "type": "state-timeline",
+      "title": "Servis durumu zaman çizelgesi",
+      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün.",
       "id": 43,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 6,
+        "h": 10,
         "w": 24,
         "x": 0,
         "y": 112
@@ -3931,154 +3931,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, exporter, job) (label_replace(up{host=~\"($host)(:[0-9]+)?\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(up{instance=~\"($host):.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))",
-          "legendFormat": "",
-          "refId": "A",
-          "range": false,
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "filterFieldsByName",
-          "options": {
-            "include": {
-              "names": [
-                "host",
-                "exporter",
-                "job",
-                "Value"
-              ]
-            }
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "renameByName": {
-              "Value": "Durum"
-            },
-            "indexByName": {
-              "host": 0,
-              "exporter": 1,
-              "job": 2,
-              "Value": 3
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Durum",
-                "desc": false
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true,
-            "cellOptions": {
-              "type": "auto"
-            }
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Durum"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "red",
-                      "value": null
-                    },
-                    {
-                      "color": "green",
-                      "value": 1
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "DOWN",
-                        "color": "red",
-                        "index": 0
-                      },
-                      "1": {
-                        "text": "UP",
-                        "color": "green",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-background",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      }
-    },
-    {
-      "type": "state-timeline",
-      "title": "Servis durumu zaman çizelgesi",
-      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.",
-      "id": 44,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 118
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
+          "expr": "max by (host, name) (systemd_unit_state{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"} or node_systemd_unit_state{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"})",
           "legendFormat": "{{host}} · {{name}}",
           "refId": "A",
           "range": true,
@@ -4124,8 +3977,7 @@
             "fillOpacity": 85,
             "lineWidth": 0,
             "spanNulls": false
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+          }
         },
         "overrides": []
       },
@@ -4149,7 +4001,7 @@
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 45,
+      "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4158,7 +4010,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 128
+        "y": 122
       },
       "targets": [
         {
@@ -4166,7 +4018,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
+          "expr": "max by (host, name) (systemd_unit_state{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"} or node_systemd_unit_state{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\", state=\"active\"})",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -4178,7 +4030,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max by (host, name) ((label_replace(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0 or (label_replace(systemd_unit_active_enter_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_active_enter_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0)",
+          "expr": "max by (host, name) (time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"} > 0) or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"} > 0)))",
           "legendFormat": "",
           "refId": "B",
           "range": false,
@@ -4190,7 +4042,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(max by (host, name) ((label_replace(increase(systemd_service_restart_total{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(increase(systemd_service_restart_total{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) or max by (host, name) ((label_replace(changes(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(changes(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))))",
+          "expr": "max by (host, name) (increase(systemd_service_restart_total{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"}[24h]))",
           "legendFormat": "",
           "refId": "C",
           "range": false,
@@ -4202,7 +4054,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((label_replace(systemd_unit_tasks_current{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_current{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
+          "expr": "max by (host, name) (systemd_unit_tasks_current{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"})",
           "legendFormat": "",
           "refId": "D",
           "range": false,
@@ -4214,7 +4066,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (host, name) ((label_replace(systemd_unit_tasks_current{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_current{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) / max by (host, name) ((label_replace(systemd_unit_tasks_max{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_max{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) < 1e9)",
+          "expr": "100 * max by (host, name) (systemd_unit_tasks_current{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"} / systemd_unit_tasks_max{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"})",
           "legendFormat": "",
           "refId": "E",
           "range": false,
@@ -4284,8 +4136,7 @@
             "cellOptions": {
               "type": "auto"
             }
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+          }
         },
         "overrides": [
           {
@@ -4494,7 +4345,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 46,
+      "id": 45,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4503,7 +4354,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 128
+        "y": 122
       },
       "targets": [
         {
@@ -4511,7 +4362,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) == 1) or ((label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) == 1))",
+          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1) or (node_systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -4554,8 +4405,7 @@
             "cellOptions": {
               "type": "auto"
             }
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+          }
         },
         "overrides": [
           {
@@ -4620,7 +4470,7 @@
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
-      "id": 47,
+      "id": 46,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4629,7 +4479,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 137
+        "y": 131
       },
       "targets": [
         {
@@ -4637,7 +4487,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(max by (host, name) ((label_replace(increase(systemd_service_restart_total{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(increase(systemd_service_restart_total{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) or max by (host, name) ((label_replace(changes(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(changes(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))))",
+          "expr": "sum by (host, name) (increase(systemd_service_restart_total{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"}[$__rate_interval]))",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,
@@ -4680,8 +4530,7 @@
           },
           "color": {
             "mode": "palette-classic"
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+          }
         },
         "overrides": []
       },
@@ -4706,7 +4555,7 @@
       "type": "timeseries",
       "title": "Servis çalışma süresi (düşüş = restart)",
       "description": "Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.",
-      "id": 48,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4715,7 +4564,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 137
+        "y": 131
       },
       "targets": [
         {
@@ -4723,7 +4572,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max by (host, name) ((label_replace(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0 or (label_replace(systemd_unit_active_enter_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_active_enter_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"couchbase.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0)",
+          "expr": "time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"} > 0) or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"couchbase.*|.*exporter.*\"} > 0))",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,
@@ -4762,8 +4611,7 @@
           },
           "color": {
             "mode": "palette-classic"
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+          }
         },
         "overrides": []
       },
@@ -4788,20 +4636,20 @@
       "type": "row",
       "title": "Süreçler — process exporter",
       "collapsed": false,
-      "id": 49,
+      "id": 48,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 144
+        "y": 138
       }
     },
     {
       "type": "timeseries",
       "title": "Süreç CPU (çekirdek)",
       "description": "1 = bir çekirdeğin tamamı.",
-      "id": 50,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4810,7 +4658,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 145
+        "y": 139
       },
       "targets": [
         {
@@ -4882,7 +4730,7 @@
       "type": "timeseries",
       "title": "Süreç bellek (RSS)",
       "description": "",
-      "id": 51,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4891,7 +4739,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 145
+        "y": 139
       },
       "targets": [
         {
@@ -4963,7 +4811,7 @@
       "type": "timeseries",
       "title": "Süreç disk I/O",
       "description": "",
-      "id": 52,
+      "id": 51,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4972,7 +4820,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 145
+        "y": 139
       },
       "targets": [
         {
@@ -5054,8 +4902,8 @@
     {
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
-      "description": "Ani artış: bağlantı veya iş yükü fırtınası.",
-      "id": 53,
+      "description": "PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.",
+      "id": 52,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5064,7 +4912,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 153
+        "y": 147
       },
       "targets": [
         {
@@ -5147,7 +4995,7 @@
       "type": "timeseries",
       "title": "Açık dosya limiti doluluğu (%)",
       "description": "ulimit -n doluluğu. %80 üzeri 'too many open files' riski.",
-      "id": 54,
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5156,7 +5004,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 153
+        "y": 147
       },
       "targets": [
         {
@@ -5232,7 +5080,7 @@
       "type": "timeseries",
       "title": "Süreç yaşı (düşüş = restart)",
       "description": "",
-      "id": 55,
+      "id": 54,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5241,7 +5089,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 153
+        "y": 147
       },
       "targets": [
         {
