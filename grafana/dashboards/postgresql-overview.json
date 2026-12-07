@@ -6033,7 +6033,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) or (node_systemd_unit_state{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
+          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
           "legendFormat": "{{host}} · {{name}}",
           "refId": "A",
           "range": true,
@@ -6120,7 +6120,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) or (node_systemd_unit_state{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
+          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -6132,7 +6132,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0 or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(node_systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0))",
+          "expr": "time() - max by (host, name) ((label_replace(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0 or (label_replace(systemd_unit_active_enter_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_active_enter_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0)",
           "legendFormat": "",
           "refId": "B",
           "range": false,
@@ -6144,7 +6144,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (increase((systemd_service_restart_total{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_service_restart_total{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))[24h]))",
+          "expr": "(max by (host, name) ((label_replace(increase(systemd_service_restart_total{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(increase(systemd_service_restart_total{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) or max by (host, name) ((label_replace(changes(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(changes(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[24h]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))))",
           "legendFormat": "",
           "refId": "C",
           "range": false,
@@ -6156,7 +6156,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((systemd_unit_tasks_current{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_current{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
+          "expr": "max by (host, name) ((label_replace(systemd_unit_tasks_current{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_current{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
           "legendFormat": "",
           "refId": "D",
           "range": false,
@@ -6168,7 +6168,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (host, name) ((systemd_unit_tasks_current{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_current{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) / on (host, name) (systemd_unit_tasks_max{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_max{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
+          "expr": "100 * max by (host, name) ((label_replace(systemd_unit_tasks_current{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_current{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) / max by (host, name) ((label_replace(systemd_unit_tasks_max{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_tasks_max{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) < 1e9)",
           "legendFormat": "",
           "refId": "E",
           "range": false,
@@ -6464,7 +6464,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (((systemd_unit_state{host=~\"$host\", state=\"failed\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) == 1) or ((node_systemd_unit_state{host=~\"$host\", state=\"failed\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) == 1))",
+          "expr": "max by (host, name) (((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) == 1) or ((label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) == 1))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -6589,7 +6589,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, name) (increase((systemd_service_restart_total{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_service_restart_total{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))[$__rate_interval]))",
+          "expr": "(max by (host, name) ((label_replace(increase(systemd_service_restart_total{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(increase(systemd_service_restart_total{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) or max by (host, name) ((label_replace(changes(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(changes(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}[$__rate_interval]), \"host\", \"$1\", \"instance\", \"([^:]+).*\"))))",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,
@@ -6674,7 +6674,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0 or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"} or label_replace(node_systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0)",
+          "expr": "time() - max by (host, name) ((label_replace(systemd_unit_start_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_start_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0 or (label_replace(systemd_unit_active_enter_time_seconds{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_active_enter_time_seconds{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) > 0)",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,

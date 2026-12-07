@@ -356,12 +356,14 @@ def os_rows(b):
          desc="Listen overflow: bağlantı kuyruğu taşıyor. Retransmit artışı: ağ kaybı veya tıkanıklık.")
 
 
-def sd(metric, matchers):
-    """systemd serisini host label'ı ile, yoksa instance'ın IP kısmıyla eşleştirir.
-    Bazı ortamlarda systemd exporter target'ında host label'ı bulunmaz veya hostname yazılır;
-    o durumda instance (IP:port) içindeki IP, seçili host listesiyle karşılaştırılır."""
-    by_host = '%s{@H, %s}' % (metric, matchers)
-    by_inst = 'label_replace(%s{instance=~"($host):.*", %s}, "host", "$1", "instance", "([^:]+):.*")' % (metric, matchers)
+def sd(metric, matchers, fn="%s"):
+    """systemd serisini seçili host'larla eşleştirir; fn seçiciye uygulanır (örn. "changes(%s[24h])").
+    Eşleşme sırası: host label'ı (IP veya IP:port), yoksa instance'ın IP kısmı.
+    Not: (a or b)[24h] geçersiz PromQL olduğundan aralık fonksiyonu seçicinin içine uygulanır."""
+    sel_host = '%s{host=~"($host)(:[0-9]+)?", %s}' % (metric, matchers)
+    sel_inst = '%s{instance=~"($host)(:[0-9]+)?", %s}' % (metric, matchers)
+    by_host = 'label_replace(%s, "host", "$1", "host", "([^:]+).*")' % (fn % sel_host)
+    by_inst = 'label_replace(%s, "host", "$1", "instance", "([^:]+).*")' % (fn % sel_inst)
     return "(%s or %s)" % (by_host, by_inst)
 
 
@@ -370,7 +372,14 @@ def service_rows(b, unit_re, proc_re):
     UN = 'name=~"' + units + '"'
     ACTIVE = "max by (host, name) (%s or %s)" % (sd("systemd_unit_state", UN + ', state="active"'),
                                                 sd("node_systemd_unit_state", UN + ', state="active"'))
-    START = "(%s > 0 or %s > 0)" % (sd("systemd_unit_start_time_seconds", UN), sd("node_systemd_unit_start_time_seconds", UN))
+    START = "max by (host, name) (%s > 0 or %s > 0)" % (sd("systemd_unit_start_time_seconds", UN),
+                                                         sd("systemd_unit_active_enter_time_seconds", UN))
+    # systemd_service_restart_total sadece --systemd.collector.enable-restart-count ile gelir;
+    # yoksa başlangıç zamanının değişme sayısı restart sayısıdır.
+    def restarts(rng):
+        return "(max by (host, name) (%s) or max by (host, name) (%s))" % (
+            sd("systemd_service_restart_total", UN, "increase(%s[" + rng + "])"),
+            sd("systemd_unit_start_time_seconds", UN, "changes(%s[" + rng + "])"))
 
     b.row("Servisler — systemd (veritabanı ve exporter servisleri)")
     b.timeline("Servis durumu zaman çizelgesi", ACTIVE, "{{host}} · {{name}}", h=10,
@@ -379,10 +388,10 @@ def service_rows(b, unit_re, proc_re):
                     "Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.")
     b.table("Servis tablosu",
             [(ACTIVE, "Durum"),
-             ("max by (host, name) (time() - " + START + ")", "Çalışma süresi"),
-             ("max by (host, name) (increase(" + sd("systemd_service_restart_total", UN) + "[24h]))", "Restart (24 sa)"),
+             ("time() - " + START, "Çalışma süresi"),
+             (restarts("24h"), "Restart (24 sa)"),
              ("max by (host, name) (" + sd("systemd_unit_tasks_current", UN) + ")", "Task"),
-             ("100 * max by (host, name) (" + sd("systemd_unit_tasks_current", UN) + " / on (host, name) " + sd("systemd_unit_tasks_max", UN) + ")", "Task limiti %")],
+             ("100 * max by (host, name) (" + sd("systemd_unit_tasks_current", UN) + ") / max by (host, name) (" + sd("systemd_unit_tasks_max", UN) + " < 1e9)", "Task limiti %")],
             ["host", "name"], w=16, h=9, sort=("Durum", False),
             cols={"Durum": {"map": vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), "th": TH_UP},
                   "Çalışma süresi": {"unit": "s", "th": steps(("red", None), ("orange", 3600), ("green", 86400))},
@@ -394,7 +403,7 @@ def service_rows(b, unit_re, proc_re):
                                                                sd("node_systemd_unit_state", 'state="failed"')), "Durum")],
             ["host", "name"], w=8, h=9, cols={"Durum": {"map": vmap({1: ("FAILED", "red")}), "th": steps(("red", None))}},
             desc="Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.")
-    b.ts("Servis restart'ları", [("sum by (host, name) (increase(" + sd("systemd_service_restart_total", UN) + "[RATE]))", "{{host}} {{name}}")],
+    b.ts("Servis restart'ları", [(restarts("$__rate_interval"), "{{host}} {{name}}")],
          w=12, h=7, bars=True, th=TH_ZERO_BAD)
     b.ts("Servis çalışma süresi (düşüş = restart)", [("time() - " + START, "{{host}} {{name}}")],
          unit="s", w=12, h=7, desc="Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.")
