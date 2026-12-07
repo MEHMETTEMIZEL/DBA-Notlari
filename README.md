@@ -60,6 +60,8 @@ python3 mysql_slowlog_report.py /var/lib/mysql/*-slow.log --since "2026-11-30 08
 - DB metrikleri `job`, `cluster` ve `instance` ile filtrelenir.
 - OS (node/windows exporter), systemd, process ve Patroni metrikleri **`host` label'ı** ile eşleşir, çünkü job'ları farklıdır.
 - HAProxy metrikleri `cluster` + `role="haproxy"` ile eşleşir.
+- `job` her dashboard'da kendi değeriyle açılır (`postgres`, `mysql`, `mongodb`, `couchbase`); job adınız farklıysa listeden seçin.
+- Değişkenlerde **All**, Prometheus'taki her şey değil, sadece üstteki seçime uyan değerler demektir. Örneğin host=All, seçili job ve cluster'daki host'lar olur; başka cluster'ların OS metrikleri gelmez.
 - `database` değişkeni PostgreSQL'de `datname`, MySQL'de `schema`, MongoDB'de `database`, Couchbase'de `bucket` label'ıdır.
 
 **Exporter notları:**
