@@ -143,7 +143,8 @@ class Board:
         """Durumların zaman içindeki değişimi (servis ne zaman düştü/kalktı)."""
         self.panels.append({
             "type": "state-timeline", "title": title, "description": desc, "id": self._nid(), "datasource": DS,
-            "gridPos": self._place(w, h), "targets": self._targets([(expr, legend)]),
+            "gridPos": self._place(w, h),
+            "targets": self._targets(expr if isinstance(expr, list) else [(expr, legend)]),
             "fieldConfig": {"defaults": {"mappings": mappings or [], "thresholds": th or steps(("green", None)),
                                          "color": {"mode": "thresholds"},
                                          "custom": {"fillOpacity": 85, "lineWidth": 0, "spanNulls": False}},
@@ -355,22 +356,33 @@ def os_rows(b):
          desc="Listen overflow: bağlantı kuyruğu taşıyor. Retransmit artışı: ağ kaybı veya tıkanıklık.")
 
 
+def sd(metric, matchers):
+    """systemd serisini host label'ı ile, yoksa instance'ın IP kısmıyla eşleştirir.
+    Bazı ortamlarda systemd exporter target'ında host label'ı bulunmaz veya hostname yazılır;
+    o durumda instance (IP:port) içindeki IP, seçili host listesiyle karşılaştırılır."""
+    by_host = '%s{@H, %s}' % (metric, matchers)
+    by_inst = 'label_replace(%s{instance=~"($host):.*", %s}, "host", "$1", "instance", "([^:]+):.*")' % (metric, matchers)
+    return "(%s or %s)" % (by_host, by_inst)
+
+
 def service_rows(b, unit_re, proc_re):
     units = unit_re + "|.*exporter.*"
-    U = '{@H, name=~"' + units + '"}'
-    UA = '{@H, name=~"' + units + '", state="active"}'
-    ACTIVE = "max by (host, name) (systemd_unit_state" + UA + " or node_systemd_unit_state" + UA + ")"
+    UN = 'name=~"' + units + '"'
+    ACTIVE = "max by (host, name) (%s or %s)" % (sd("systemd_unit_state", UN + ', state="active"'),
+                                                sd("node_systemd_unit_state", UN + ', state="active"'))
+    START = "(%s > 0 or %s > 0)" % (sd("systemd_unit_start_time_seconds", UN), sd("node_systemd_unit_start_time_seconds", UN))
 
     b.row("Servisler — systemd (veritabanı ve exporter servisleri)")
     b.timeline("Servis durumu zaman çizelgesi", ACTIVE, "{{host}} · {{name}}", h=10,
                mappings=vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), th=TH_UP,
-               desc="Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün.")
+               desc="Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. "
+                    "Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.")
     b.table("Servis tablosu",
             [(ACTIVE, "Durum"),
-             ("max by (host, name) (time() - ((systemd_unit_start_time_seconds" + U + " > 0) or (node_systemd_unit_start_time_seconds" + U + " > 0)))", "Çalışma süresi"),
-             ("max by (host, name) (increase(systemd_service_restart_total" + U + "[24h]))", "Restart (24 sa)"),
-             ("max by (host, name) (systemd_unit_tasks_current" + U + ")", "Task"),
-             ("100 * max by (host, name) (systemd_unit_tasks_current" + U + " / systemd_unit_tasks_max" + U + ")", "Task limiti %")],
+             ("max by (host, name) (time() - " + START + ")", "Çalışma süresi"),
+             ("max by (host, name) (increase(" + sd("systemd_service_restart_total", UN) + "[24h]))", "Restart (24 sa)"),
+             ("max by (host, name) (" + sd("systemd_unit_tasks_current", UN) + ")", "Task"),
+             ("100 * max by (host, name) (" + sd("systemd_unit_tasks_current", UN) + " / on (host, name) " + sd("systemd_unit_tasks_max", UN) + ")", "Task limiti %")],
             ["host", "name"], w=16, h=9, sort=("Durum", False),
             cols={"Durum": {"map": vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), "th": TH_UP},
                   "Çalışma süresi": {"unit": "s", "th": steps(("red", None), ("orange", 3600), ("green", 86400))},
@@ -378,13 +390,13 @@ def service_rows(b, unit_re, proc_re):
                   "Task limiti %": {"unit": "percent", "decimals": 0, "th": TH_PCT}},
             desc="Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.")
     b.table("Failed unit'ler (host'taki tümü)",
-            [('max by (host, name) ((systemd_unit_state{@H, state="failed"} == 1) or (node_systemd_unit_state{@H, state="failed"} == 1))', "Durum")],
+            [("max by (host, name) ((%s == 1) or (%s == 1))" % (sd("systemd_unit_state", 'state="failed"'),
+                                                               sd("node_systemd_unit_state", 'state="failed"')), "Durum")],
             ["host", "name"], w=8, h=9, cols={"Durum": {"map": vmap({1: ("FAILED", "red")}), "th": steps(("red", None))}},
             desc="Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.")
-    b.ts("Servis restart'ları", [("sum by (host, name) (increase(systemd_service_restart_total" + U + "[RATE]))", "{{host}} {{name}}")],
+    b.ts("Servis restart'ları", [("sum by (host, name) (increase(" + sd("systemd_service_restart_total", UN) + "[RATE]))", "{{host}} {{name}}")],
          w=12, h=7, bars=True, th=TH_ZERO_BAD)
-    b.ts("Servis çalışma süresi (düşüş = restart)",
-         [("time() - ((systemd_unit_start_time_seconds" + U + " > 0) or (node_systemd_unit_start_time_seconds" + U + " > 0))", "{{host}} {{name}}")],
+    b.ts("Servis çalışma süresi (düşüş = restart)", [("time() - " + START, "{{host}} {{name}}")],
          unit="s", w=12, h=7, desc="Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.")
 
     P = '{@H, groupname=~"' + proc_re + '"}'
@@ -604,29 +616,40 @@ def postgresql():
 # --------------------------------------------------------------------------- #
 def mysql():
     b = Board("dba-mysql-overview", "MySQL - Detaylı (DBA)", ["mysql", "dba-toolkit"],
-              "mysqld_exporter + node/systemd/process exporter + HAProxy. Değişkenler: job → cluster → instance → host → database (schema).",
+              "mysqld_exporter + node/systemd/process exporter. Değişkenler: job → cluster → instance → host → database (schema).",
               {"@D": 'schema=~"$database"'})
     b.chain("mysql_up", 'mysql_info_schema_table_size{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "schema", default_job="mysql")
     LAG = "(mysql_slave_status_seconds_behind_master{@T} or mysql_slave_status_seconds_behind_source{@T})"
 
-    b.row("Genel Durum")
-    b.stat("Durum", "mysql_up{@T}", w=3, legend="{{host}}", mappings=UP_MAP, th=TH_UP, graph=False)
-    b.stat("Rol", "max by (host) (mysql_global_variables_read_only{@T})", w=3, legend="{{host}}",
-           mappings=vmap({0: ("YAZILABİLİR", "green"), 1: ("READ ONLY", "blue")}), th=steps(("blue", None)), graph=False,
-           desc="read_only=1 genelde replika demektir. Primary'de read_only=1 ise uygulama yazamaz!")
-    b.stat("Uptime", "mysql_global_status_uptime{@T}", unit="s", w=3, legend="{{host}}",
-           th=steps(("red", None), ("orange", 300), ("green", 3600)), graph=False)
-    b.stat("Bağlantı kullanımı", "100 * max by (host) (mysql_global_status_threads_connected{@T}) / max by (host) (mysql_global_variables_max_connections{@T})",
-           unit="percent", w=3, legend="{{host}}", th=TH_PCT)
-    b.stat("Çalışan thread", "max by (host) (mysql_global_status_threads_running{@T})", w=3, legend="{{host}}",
-           th=steps(("green", None), ("orange", 20), ("red", 50)))
-    b.stat("QPS", "sum by (host) (rate(mysql_global_status_questions{@T}[RATE]))", unit="reqps", w=3,
-           legend="{{host}}", color_mode="value")
-    b.stat("Buffer pool hit",
-           "100 * (1 - sum by (host) (rate(mysql_global_status_innodb_buffer_pool_reads{@T}[RATE])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_buffer_pool_read_requests{@T}[RATE])), 0.001))",
-           unit="percent", w=3, decimals=2, legend="{{host}}", th=steps(("red", None), ("orange", 95), ("green", 99)))
-    b.stat("Replika gecikmesi", "max by (host) " + LAG, unit="s", w=3, legend="{{host}}",
-           th=steps(("green", None), ("orange", 30), ("red", 300)))
+    b.row("Genel Durum — instance başına tek satır")
+    I = "max by (host, instance) "
+    b.table("Instance durumu",
+            [(I + "(mysql_up{@T})", "Durum"),
+             (I + "(mysql_global_variables_read_only{@T})", "Rol"),
+             (I + "(mysql_global_status_uptime{@T})", "Uptime"),
+             ("100 * " + I + "(mysql_global_status_threads_connected{@T}) / " + I + "(mysql_global_variables_max_connections{@T})", "Bağlantı %"),
+             (I + "(mysql_global_status_threads_running{@T})", "Çalışan thread"),
+             ("sum by (host, instance) (rate(mysql_global_status_questions{@T}[5m]))", "QPS"),
+             ("sum by (host, instance) (rate(mysql_global_status_slow_queries{@T}[5m]))", "Yavaş sorgu/sn"),
+             ("100 * (1 - sum by (host, instance) (rate(mysql_global_status_innodb_buffer_pool_reads{@T}[5m])) / clamp_min(sum by (host, instance) (rate(mysql_global_status_innodb_buffer_pool_read_requests{@T}[5m])), 0.001))", "Buffer pool hit %"),
+             (I + LAG, "Replika gecikmesi"),
+             (I + "(mysql_slave_status_slave_io_running{@T} or mysql_slave_status_replica_io_running{@T})", "IO thread"),
+             (I + "(mysql_slave_status_slave_sql_running{@T} or mysql_slave_status_replica_sql_running{@T})", "SQL thread")],
+            ["host", "instance"], h=8, sort=("Durum", False),
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP},
+                  "Rol": {"map": vmap({0: ("YAZILABİLİR", "green"), 1: ("READ ONLY", "blue")}), "th": steps(("blue", None))},
+                  "Uptime": {"unit": "s", "th": steps(("red", None), ("orange", 3600), ("green", 86400))},
+                  "Bağlantı %": {"unit": "percent", "decimals": 0, "th": TH_PCT},
+                  "Çalışan thread": {"decimals": 0, "th": steps(("green", None), ("orange", 20), ("red", 50))},
+                  "QPS": {"unit": "reqps", "decimals": 0},
+                  "Yavaş sorgu/sn": {"decimals": 2, "th": steps(("green", None), ("orange", 1), ("red", 5))},
+                  "Buffer pool hit %": {"unit": "percent", "decimals": 2, "th": steps(("red", None), ("orange", 95), ("green", 99))},
+                  "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 30), ("red", 300))},
+                  "IO thread": {"map": RUN_MAP, "th": TH_UP},
+                  "SQL thread": {"map": RUN_MAP, "th": TH_UP}},
+            desc="Her instance tek satır; kaç data node seçilirse seçilsin okunur kalır. Sütun başlığına tıklayarak sıralayabilirsiniz. "
+                 "Rol: read_only=1 genelde replikadır; primary'de READ ONLY görünüyorsa uygulama yazamaz. "
+                 "IO/SQL thread ve gecikme sütunları sadece replikalarda dolar.")
 
     b.row("Konfigürasyon")
     b.table("Önemli ayarlar (instance bazında)",
@@ -701,22 +724,50 @@ def mysql():
            "{{host}}")], unit="percent", w=8, maxv=100, th=steps(("red", None), ("green", 95)))
 
     b.row("Replikasyon")
-    b.ts("Replika gecikmesi", [(LAG, "{{host}}")], unit="s", w=12, th=steps(("green", None), ("orange", 30), ("red", 300)))
-    b.stat("IO thread", "max by (host) (mysql_slave_status_slave_io_running{@T} or mysql_slave_status_replica_io_running{@T})",
-           w=6, h=8, legend="{{host}}", mappings=RUN_MAP, th=TH_UP, graph=False)
-    b.stat("SQL thread", "max by (host) (mysql_slave_status_slave_sql_running{@T} or mysql_slave_status_replica_sql_running{@T})",
-           w=6, h=8, legend="{{host}}", mappings=RUN_MAP, th=TH_UP, graph=False)
+    b.ts("Replika gecikmesi", [(LAG, "{{host}}")], unit="s", w=12, h=9, th=steps(("green", None), ("orange", 30), ("red", 300)))
+    b.timeline("Replikasyon thread'leri (zaman çizelgesi)",
+               [("max by (host) (mysql_slave_status_slave_io_running{@T} or mysql_slave_status_replica_io_running{@T})", "{{host}} · IO thread"),
+                ("max by (host) (mysql_slave_status_slave_sql_running{@T} or mysql_slave_status_replica_sql_running{@T})", "{{host}} · SQL thread")],
+               "", w=12, h=9, mappings=RUN_MAP, th=TH_UP,
+               desc="Kırmızı bölüm = thread durmuş. IO: binlog alınamıyor (ağ/yetki). SQL: değişiklik uygulanamıyor (SHOW REPLICA STATUS → Last_SQL_Error).")
 
-    b.row("Şemalar (info_schema.tables collector)")
-    b.bars("Şema boyutu", 'sum by (host, schema) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"})',
-           "{{host}} {{schema}}", unit="bytes", w=8, desc="--collect.info_schema.tables gerekir.")
-    b.bars("En büyük 10 tablo", 'topk(10, sum by (host, schema, table) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"}))',
-           "{{host}} {{schema}}.{{table}}", unit="bytes", w=8)
-    b.bars("En çok boş alan (data_free) - fragmentasyon", 'topk(10, mysql_info_schema_table_size{@T, @D, component="data_free"})',
-           "{{host}} {{schema}}.{{table}}", unit="bytes", w=8,
-           desc="Büyük data_free: silinen verinin alanı geri verilmemiş. OPTIMIZE TABLE adayı (bakım penceresinde).")
+    TS = 'mysql_info_schema_table_size{@T, @D, component="%s"}'
+    b.row("Şemalar ve Tablolar (info_schema.tables collector)")
+    b.table("Şema boyutları",
+            [("sum by (host, schema) (" + TS % "data_length" + ")", "Veri"),
+             ("sum by (host, schema) (" + TS % "index_length" + ")", "Index"),
+             ("sum by (host, schema) (" + TS % "data_free" + ")", "Boş alan (data_free)"),
+             ('sum by (host, schema) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"})', "Toplam"),
+             ("count by (host, schema) (" + TS % "data_length" + ")", "Tablo sayısı"),
+             ("sum by (host, schema) (mysql_info_schema_table_rows{@T, @D})", "Satır (tahmini)")],
+            ["host", "schema"], w=24, h=9, sort=("Toplam", True),
+            cols={"Veri": {"unit": "bytes"}, "Index": {"unit": "bytes"},
+                  "Boş alan (data_free)": {"unit": "bytes", "th": steps(("green", None), ("orange", 1073741824), ("red", 10737418240))},
+                  "Toplam": {"unit": "bytes"}, "Satır (tahmini)": {"unit": "short"}},
+            desc="Her satır bir host + şema. Sütun başlığına tıklayarak sıralayabilir, sağdaki filtre ile şema arayabilirsiniz. "
+                 "mysqld_exporter --collect.info_schema.tables gerekir.")
+    TOP = ' and on (host, schema, table) topk(25, sum by (host, schema, table) (mysql_info_schema_table_size{@T, @D, component=~"data_length|index_length"}))'
+    b.table("En büyük 25 tablo",
+            [("sum by (host, schema, table) (" + TS % "data_length" + ")" + TOP, "Veri"),
+             ("sum by (host, schema, table) (" + TS % "index_length" + ")" + TOP, "Index"),
+             ("sum by (host, schema, table) (" + TS % "data_free" + ")" + TOP, "Boş alan"),
+             ("sum by (host, schema, table) (mysql_info_schema_table_rows{@T, @D})" + TOP, "Satır (tahmini)")],
+            ["host", "schema", "table"], w=12, h=10, sort=("Veri", True),
+            cols={"Veri": {"unit": "bytes"}, "Index": {"unit": "bytes"}, "Boş alan": {"unit": "bytes"},
+                  "Satır (tahmini)": {"unit": "short"}},
+            desc="Index boyutu veriden büyükse gereksiz/çift index olabilir.")
+    FTOP = ' and on (host, schema, table) topk(25, ' + TS % "data_free" + ' > 104857600)'
+    b.table("Fragmentasyon: en çok boş alanı olan 25 tablo",
+            [("sum by (host, schema, table) (" + TS % "data_free" + ")" + FTOP, "Boş alan"),
+             ("sum by (host, schema, table) (" + TS % "data_length" + ")" + FTOP, "Veri"),
+             ("100 * sum by (host, schema, table) (" + TS % "data_free" + ") / clamp_min(sum by (host, schema, table) (mysql_info_schema_table_size{@T, @D, component=~\"data_length|data_free\"}), 1)" + FTOP, "Boş oranı %")],
+            ["host", "schema", "table"], w=12, h=10, sort=("Boş alan", True),
+            cols={"Boş alan": {"unit": "bytes", "th": steps(("green", None), ("orange", 1073741824), ("red", 10737418240))},
+                  "Veri": {"unit": "bytes"},
+                  "Boş oranı %": {"unit": "percent", "decimals": 0, "th": steps(("green", None), ("orange", 20), ("red", 50))}},
+            desc="100 MB üzeri boş alanı olan tablolar. Yüksek oran: silinen verinin alanı geri verilmemiş; "
+                 "bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı.")
 
-    haproxy_rows(b)
     os_rows(b)
     service_rows(b, "mysql.*|mysqld.*|mariadb.*", "mysqld.*|mariadbd.*")
     return b

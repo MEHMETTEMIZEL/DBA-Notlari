@@ -6,7 +6,7 @@
     "mysql",
     "dba-toolkit"
   ],
-  "description": "mysqld_exporter + node/systemd/process exporter + HAProxy. Değişkenler: job → cluster → instance → host → database (schema).",
+  "description": "mysqld_exporter + node/systemd/process exporter. Değişkenler: job → cluster → instance → host → database (schema).",
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,
@@ -222,7 +222,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "Genel Durum",
+      "title": "Genel Durum — instance başına tek satır",
       "collapsed": false,
       "id": 1,
       "panels": [],
@@ -234,17 +234,17 @@
       }
     },
     {
-      "type": "stat",
-      "title": "Durum",
-      "description": "",
+      "type": "table",
+      "title": "Instance durumu",
+      "description": "Her instance tek satır; kaç data node seçilirse seçilsin okunur kalır. Sütun başlığına tıklayarak sıralayabilirsiniz. Rol: read_only=1 genelde replikadır; primary'de READ ONLY görünüyorsa uygulama yazamaz. IO/SQL thread ve gecikme sütunları sadece replikalarda dolar.",
       "id": 2,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 4,
-        "w": 3,
+        "h": 8,
+        "w": 24,
         "x": 0,
         "y": 1
       },
@@ -254,591 +254,763 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "mysql_up{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
-          "legendFormat": "{{host}}",
+          "expr": "max by (host, instance) (mysql_up{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_global_variables_read_only{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_global_status_uptime{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by (host, instance) (mysql_global_status_threads_connected{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}) / max by (host, instance) (mysql_global_variables_max_connections{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_global_status_threads_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "E",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, instance) (rate(mysql_global_status_questions{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[5m]))",
+          "legendFormat": "",
+          "refId": "F",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, instance) (rate(mysql_global_status_slow_queries{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[5m]))",
+          "legendFormat": "",
+          "refId": "G",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (1 - sum by (host, instance) (rate(mysql_global_status_innodb_buffer_pool_reads{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[5m])) / clamp_min(sum by (host, instance) (rate(mysql_global_status_innodb_buffer_pool_read_requests{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[5m])), 0.001))",
+          "legendFormat": "",
+          "refId": "H",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_slave_status_seconds_behind_master{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_seconds_behind_source{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "I",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_slave_status_slave_io_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_replica_io_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "J",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, instance) (mysql_slave_status_slave_sql_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_replica_sql_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
+          "legendFormat": "",
+          "refId": "K",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "instance",
+                "Value #A",
+                "Value #B",
+                "Value #C",
+                "Value #D",
+                "Value #E",
+                "Value #F",
+                "Value #G",
+                "Value #H",
+                "Value #I",
+                "Value #J",
+                "Value #K"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Durum",
+              "Value #B": "Rol",
+              "Value #C": "Uptime",
+              "Value #D": "Bağlantı %",
+              "Value #E": "Çalışan thread",
+              "Value #F": "QPS",
+              "Value #G": "Yavaş sorgu/sn",
+              "Value #H": "Buffer pool hit %",
+              "Value #I": "Replika gecikmesi",
+              "Value #J": "IO thread",
+              "Value #K": "SQL thread"
+            },
+            "indexByName": {
+              "host": 0,
+              "instance": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8,
+              "Value #H": 9,
+              "Value #I": 10,
+              "Value #J": 11,
+              "Value #K": 12
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Durum",
+                "desc": false
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "DOWN",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "UP",
-                  "color": "green",
-                  "index": 1
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Durum"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DOWN",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "UP",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
                 }
               }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Rol",
-      "description": "read_only=1 genelde replika demektir. Primary'de read_only=1 ise uygulama yazamaz!",
-      "id": 3,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 3,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host) (mysql_global_variables_read_only{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "YAZILABİLİR",
-                  "color": "green",
-                  "index": 0
-                },
-                "1": {
-                  "text": "READ ONLY",
-                  "color": "blue",
-                  "index": 1
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Rol"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "blue",
+                      "value": null
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "YAZILABİLİR",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "READ ONLY",
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
                 }
               }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uptime"
+            },
+            "properties": [
               {
-                "color": "blue",
-                "value": null
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 3600
+                    },
+                    {
+                      "color": "green",
+                      "value": 86400
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bağlantı %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Çalışan thread"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "QPS"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "reqps"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Yavaş sorgu/sn"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Buffer pool hit %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 95
+                    },
+                    {
+                      "color": "green",
+                      "value": 99
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Replika gecikmesi"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 30
+                    },
+                    {
+                      "color": "red",
+                      "value": 300
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "IO thread"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DURDU",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "Çalışıyor",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SQL thread"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DURDU",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "Çalışıyor",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Uptime",
-      "description": "",
-      "id": 4,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 6,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "mysql_global_status_uptime{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
         }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 300
-              },
-              {
-                "color": "green",
-                "value": 3600
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Bağlantı kullanımı",
-      "description": "",
-      "id": 5,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 9,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "100 * max by (host) (mysql_global_status_threads_connected{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}) / max by (host) (mysql_global_variables_max_connections{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 85
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Çalışan thread",
-      "description": "",
-      "id": 6,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 12,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host) (mysql_global_status_threads_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 20
-              },
-              {
-                "color": "red",
-                "value": 50
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "QPS",
-      "description": "",
-      "id": 7,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 15,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (host) (rate(mysql_global_status_questions{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Buffer pool hit",
-      "description": "",
-      "id": 8,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 18,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "100 * (1 - sum by (host) (rate(mysql_global_status_innodb_buffer_pool_reads{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])) / clamp_min(sum by (host) (rate(mysql_global_status_innodb_buffer_pool_read_requests{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}[$__rate_interval])), 0.001))",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 2,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 95
-              },
-              {
-                "color": "green",
-                "value": 99
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Replika gecikmesi",
-      "description": "",
-      "id": 9,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 21,
-        "y": 1
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host) (mysql_slave_status_seconds_behind_master{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_seconds_behind_source{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 30
-              },
-              {
-                "color": "red",
-                "value": 300
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
       }
     },
     {
       "type": "row",
       "title": "Konfigürasyon",
       "collapsed": false,
-      "id": 10,
+      "id": 3,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 5
+        "y": 9
       }
     },
     {
       "type": "table",
       "title": "Önemli ayarlar (instance bazında)",
       "description": "Detaylı öneri için: mysql/advisor/mysql_config_advisor.py",
-      "id": 11,
+      "id": 4,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -847,7 +1019,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 10
       },
       "targets": [
         {
@@ -1115,20 +1287,20 @@
       "type": "row",
       "title": "Sorgu Trafiği ve Bağlantılar",
       "collapsed": false,
-      "id": 12,
+      "id": 5,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 16
       }
     },
     {
       "type": "timeseries",
       "title": "Komut dağılımı (Top 10)",
       "description": "",
-      "id": 13,
+      "id": 6,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1137,7 +1309,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 13
+        "y": 17
       },
       "targets": [
         {
@@ -1209,7 +1381,7 @@
       "type": "timeseries",
       "title": "Bağlantılar",
       "description": "",
-      "id": 14,
+      "id": 7,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1218,7 +1390,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 13
+        "y": 17
       },
       "targets": [
         {
@@ -1323,7 +1495,7 @@
       "type": "timeseries",
       "title": "Yavaş sorgu ve bağlantı hataları / sn",
       "description": "",
-      "id": 15,
+      "id": 8,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1332,7 +1504,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 13
+        "y": 17
       },
       "targets": [
         {
@@ -1437,7 +1609,7 @@
       "type": "timeseries",
       "title": "Tam tarama göstergeleri",
       "description": "select_full_join > 0: index'i olmayan join var. sort_merge_passes yüksek: sort_buffer yetmiyor.",
-      "id": 16,
+      "id": 9,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1446,7 +1618,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 21
+        "y": 25
       },
       "targets": [
         {
@@ -1540,7 +1712,7 @@
       "type": "timeseries",
       "title": "Satır okuma yöntemi (handler)",
       "description": "read_rnd_next = tam tablo taraması; read_key/read_next = index kullanımı. read_rnd_next baskınsa index eksik.",
-      "id": 17,
+      "id": 10,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1549,7 +1721,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 21
+        "y": 25
       },
       "targets": [
         {
@@ -1621,7 +1793,7 @@
       "type": "timeseries",
       "title": "Diske düşen temp tablo oranı",
       "description": "",
-      "id": 18,
+      "id": 11,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1630,7 +1802,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 21
+        "y": 25
       },
       "targets": [
         {
@@ -1710,20 +1882,20 @@
       "type": "row",
       "title": "InnoDB",
       "collapsed": false,
-      "id": 19,
+      "id": 12,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 33
       }
     },
     {
       "type": "timeseries",
       "title": "Satır işlemleri / sn",
       "description": "",
-      "id": 20,
+      "id": 13,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1732,7 +1904,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 30
+        "y": 34
       },
       "targets": [
         {
@@ -1804,7 +1976,7 @@
       "type": "timeseries",
       "title": "Buffer pool sayfaları",
       "description": "",
-      "id": 21,
+      "id": 14,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1813,7 +1985,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 30
+        "y": 34
       },
       "targets": [
         {
@@ -1896,7 +2068,7 @@
       "type": "timeseries",
       "title": "Buffer pool bekleme (wait_free)",
       "description": "> 0: boş sayfa beklendi; buffer pool küçük veya flush yetişmiyor.",
-      "id": 22,
+      "id": 15,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1905,7 +2077,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 30
+        "y": 34
       },
       "targets": [
         {
@@ -1981,7 +2153,7 @@
       "type": "timeseries",
       "title": "Satır kilidi beklemeleri",
       "description": "",
-      "id": 23,
+      "id": 16,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1990,7 +2162,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 38
+        "y": 42
       },
       "targets": [
         {
@@ -2073,7 +2245,7 @@
       "type": "timeseries",
       "title": "Redo log yazma hızı",
       "description": "Saatlik toplam, redo kapasitesinden büyükse checkpoint baskısı oluşur.",
-      "id": 24,
+      "id": 17,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2082,7 +2254,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 38
+        "y": 42
       },
       "targets": [
         {
@@ -2154,7 +2326,7 @@
       "type": "timeseries",
       "title": "History list length (purge gecikmesi)",
       "description": "--collect.info_schema.innodb_metrics gerekir. Sürekli artış: uzun açık transaction purge'ü engelliyor.",
-      "id": 25,
+      "id": 18,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2163,7 +2335,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 38
+        "y": 42
       },
       "targets": [
         {
@@ -2243,7 +2415,7 @@
       "type": "timeseries",
       "title": "InnoDB disk okuma/yazma",
       "description": "",
-      "id": 26,
+      "id": 19,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2252,7 +2424,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 46
+        "y": 50
       },
       "targets": [
         {
@@ -2335,7 +2507,7 @@
       "type": "timeseries",
       "title": "fsync / sn",
       "description": "",
-      "id": 27,
+      "id": 20,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2344,7 +2516,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 46
+        "y": 50
       },
       "targets": [
         {
@@ -2416,7 +2588,7 @@
       "type": "timeseries",
       "title": "Table open cache isabeti",
       "description": "",
-      "id": 28,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2425,7 +2597,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 46
+        "y": 50
       },
       "targets": [
         {
@@ -2501,29 +2673,29 @@
       "type": "row",
       "title": "Replikasyon",
       "collapsed": false,
-      "id": 29,
+      "id": 22,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 58
       }
     },
     {
       "type": "timeseries",
       "title": "Replika gecikmesi",
       "description": "",
-      "id": 30,
+      "id": 23,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 55
+        "y": 59
       },
       "targets": [
         {
@@ -2600,19 +2772,19 @@
       }
     },
     {
-      "type": "stat",
-      "title": "IO thread",
-      "description": "",
-      "id": 31,
+      "type": "state-timeline",
+      "title": "Replikasyon thread'leri (zaman çizelgesi)",
+      "description": "Kırmızı bölüm = thread durmuş. IO: binlog alınamıyor (ağ/yetki). SQL: değişiklik uygulanamıyor (SHOW REPLICA STATUS → Last_SQL_Error).",
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
-        "w": 6,
+        "h": 9,
+        "w": 12,
         "x": 12,
-        "y": 55
+        "y": 59
       },
       "targets": [
         {
@@ -2621,100 +2793,25 @@
             "uid": "${datasource}"
           },
           "expr": "max by (host) (mysql_slave_status_slave_io_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_replica_io_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
+          "legendFormat": "{{host}} · IO thread",
           "refId": "A",
           "range": true,
           "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "DURDU",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "Çalışıyor",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
         },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "SQL thread",
-      "description": "",
-      "id": 32,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 18,
-        "y": 55
-      },
-      "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "expr": "max by (host) (mysql_slave_status_slave_sql_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"} or mysql_slave_status_replica_sql_running{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"})",
-          "legendFormat": "{{host}}",
-          "refId": "A",
+          "legendFormat": "{{host}} · SQL thread",
+          "refId": "B",
           "range": true,
           "instant": false
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "decimals": null,
           "mappings": [
             {
               "type": "value",
@@ -2726,306 +2823,6 @@
                 },
                 "1": {
                   "text": "Çalışıyor",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "row",
-      "title": "Şemalar (info_schema.tables collector)",
-      "collapsed": false,
-      "id": 33,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 63
-      }
-    },
-    {
-      "type": "bargauge",
-      "title": "Şema boyutu",
-      "description": "--collect.info_schema.tables gerekir.",
-      "id": 34,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 8,
-        "x": 0,
-        "y": 64
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"})",
-          "legendFormat": "{{host}} {{schema}}",
-          "refId": "A",
-          "range": false,
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0,
-          "max": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "left",
-        "sizing": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "type": "bargauge",
-      "title": "En büyük 10 tablo",
-      "description": "",
-      "id": 35,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 8,
-        "x": 8,
-        "y": 64
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "topk(10, sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"}))",
-          "legendFormat": "{{host}} {{schema}}.{{table}}",
-          "refId": "A",
-          "range": false,
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0,
-          "max": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "left",
-        "sizing": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "type": "bargauge",
-      "title": "En çok boş alan (data_free) - fragmentasyon",
-      "description": "Büyük data_free: silinen verinin alanı geri verilmemiş. OPTIMIZE TABLE adayı (bakım penceresinde).",
-      "id": 36,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 8,
-        "x": 16,
-        "y": 64
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "topk(10, mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"})",
-          "legendFormat": "{{host}} {{schema}}.{{table}}",
-          "refId": "A",
-          "range": false,
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0,
-          "max": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true,
-        "valueMode": "color",
-        "namePlacement": "left",
-        "sizing": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "type": "row",
-      "title": "HAProxy (cluster bazında, role=\"haproxy\")",
-      "collapsed": false,
-      "id": 37,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 73
-      }
-    },
-    {
-      "type": "state-timeline",
-      "title": "Backend sunucu durumu (zaman çizelgesi)",
-      "description": "HAProxy health check'ine göre her backend sunucusu. Failover anında write backend'inde UP olan sunucunun değiştiğini görürsünüz.",
-      "id": 38,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 74
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host, proxy, backend, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"} or haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} → {{proxy}}{{backend}} / {{server}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "DOWN",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "UP",
                   "color": "green",
                   "index": 1
                 }
@@ -3073,19 +2870,32 @@
       }
     },
     {
-      "type": "stat",
-      "title": "Aktif sunucu (backend başına)",
-      "description": "Write backend'inde tam olarak 1 olmalı (tek primary).",
-      "id": 39,
+      "type": "row",
+      "title": "Şemalar ve Tablolar (info_schema.tables collector)",
+      "collapsed": false,
+      "id": 25,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 68
+      }
+    },
+    {
+      "type": "table",
+      "title": "Şema boyutları",
+      "description": "Her satır bir host + şema. Sütun başlığına tıklayarak sıralayabilir, sağdaki filtre ile şema arayabilirsiniz. mysqld_exporter --collect.info_schema.tables gerekir.",
+      "id": 26,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 6,
-        "w": 6,
-        "x": 12,
-        "y": 74
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 69
       },
       "targets": [
         {
@@ -3093,139 +2903,259 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, proxy, backend) (haproxy_backend_active_servers{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}{{backend}}",
+          "expr": "sum by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_length\"})",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
+          "range": false,
+          "instant": true,
+          "format": "table"
         },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Frontend bağlantı doluluğu",
-      "description": "",
-      "id": 40,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 6,
-        "x": 18,
-        "y": 74
-      },
-      "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (host, proxy) (haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}) / max by (host, proxy) (haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
+          "expr": "sum by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"index_length\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"})",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count by (host, schema) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_length\"})",
+          "legendFormat": "",
+          "refId": "E",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema) (mysql_info_schema_table_rows{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\"})",
+          "legendFormat": "",
+          "refId": "F",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "schema",
+                "Value #A",
+                "Value #B",
+                "Value #C",
+                "Value #D",
+                "Value #E",
+                "Value #F"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Veri",
+              "Value #B": "Index",
+              "Value #C": "Boş alan (data_free)",
+              "Value #D": "Toplam",
+              "Value #E": "Tablo sayısı",
+              "Value #F": "Satır (tahmini)"
+            },
+            "indexByName": {
+              "host": 0,
+              "schema": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Toplam",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Veri"
+            },
+            "properties": [
               {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 85
+                "id": "unit",
+                "value": "bytes"
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Index"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Boş alan (data_free)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1073741824
+                    },
+                    {
+                      "color": "red",
+                      "value": 10737418240
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Toplam"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Satır (tahmini)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
       }
     },
     {
-      "type": "timeseries",
-      "title": "Sunucu başına aktif oturum",
-      "description": "Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.",
-      "id": 41,
+      "type": "table",
+      "title": "En büyük 25 tablo",
+      "description": "Index boyutu veriden büyükse gereksiz/çift index olabilir.",
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 78
       },
       "targets": [
         {
@@ -3233,80 +3163,186 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, proxy, backend, server) (haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}{{backend}}/{{server}}",
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_length\"}) and on (host, schema, table) topk(25, sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"}))",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"index_length\"}) and on (host, schema, table) topk(25, sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"}))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"}) and on (host, schema, table) topk(25, sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"}))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_rows{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\"}) and on (host, schema, table) topk(25, sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|index_length\"}))",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "schema",
+                "table",
+                "Value #A",
+                "Value #B",
+                "Value #C",
+                "Value #D"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Veri",
+              "Value #B": "Index",
+              "Value #C": "Boş alan",
+              "Value #D": "Satır (tahmini)"
+            },
+            "indexByName": {
+              "host": 0,
+              "schema": 1,
+              "table": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5,
+              "Value #D": 6
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Veri",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": null,
-          "max": null,
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "gradientMode": "opacity",
-            "showPoints": "never",
-            "spanNulls": true,
-            "lineInterpolation": "smooth",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
             }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Veri"
+            },
+            "properties": [
               {
-                "color": "green",
-                "value": null
+                "id": "unit",
+                "value": "bytes"
               }
             ]
           },
-          "color": {
-            "mode": "palette-classic"
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Index"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Boş alan"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Satır (tahmini)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max",
-            "mean"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
         }
       }
     },
     {
-      "type": "timeseries",
-      "title": "Bağlantı hataları ve yeniden denemeler",
-      "description": "",
-      "id": 42,
+      "type": "table",
+      "title": "Fragmentasyon: en çok boş alanı olan 25 tablo",
+      "description": "100 MB üzeri boş alanı olan tablolar. Yüksek oran: silinen verinin alanı geri verilmemiş; bakım penceresinde OPTIMIZE TABLE (veya pt-online-schema-change) adayı.",
+      "id": 28,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 12,
-        "y": 82
+        "y": 78
       },
       "targets": [
         {
@@ -3314,89 +3350,212 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_connection_errors_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} bağlantı hatası",
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"}) and on (host, schema, table) topk(25, mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"} > 104857600)",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_retry_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} retry",
+          "expr": "sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_length\"}) and on (host, schema, table) topk(25, mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"} > 104857600)",
+          "legendFormat": "",
           "refId": "B",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
         },
         {
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_redispatch_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} redispatch",
+          "expr": "100 * sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"}) / clamp_min(sum by (host, schema, table) (mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=~\"data_length|data_free\"}), 1) and on (host, schema, table) topk(25, mysql_info_schema_table_size{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", schema=~\"$database\", component=\"data_free\"} > 104857600)",
+          "legendFormat": "",
           "refId": "C",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "schema",
+                "table",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Boş alan",
+              "Value #B": "Veri",
+              "Value #C": "Boş oranı %"
+            },
+            "indexByName": {
+              "host": 0,
+              "schema": 1,
+              "table": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Boş alan",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
-          "min": null,
-          "max": null,
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "gradientMode": "opacity",
-            "showPoints": "never",
-            "spanNulls": true,
-            "lineInterpolation": "smooth",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "dashed"
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
             }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Boş alan"
+            },
+            "properties": [
               {
-                "color": "green",
-                "value": null
+                "id": "unit",
+                "value": "bytes"
               },
               {
-                "color": "red",
-                "value": 1
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1073741824
+                    },
+                    {
+                      "color": "red",
+                      "value": 10737418240
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
               }
             ]
           },
-          "color": {
-            "mode": "palette-classic"
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Veri"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Boş oranı %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max",
-            "mean"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
         }
       }
     },
@@ -3404,20 +3563,20 @@
       "type": "row",
       "title": "İşletim Sistemi — seçili job/cluster'daki host'lar (node / windows exporter)",
       "collapsed": false,
-      "id": 43,
+      "id": 29,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 90
+        "y": 88
       }
     },
     {
       "type": "table",
       "title": "Host özeti",
       "description": "Sadece seçili job/cluster/instance'a ait host'lar. Renkler: yeşil normal, turuncu dikkat, kırmızı müdahale.",
-      "id": 44,
+      "id": 30,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3426,7 +3585,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 91
+        "y": 89
       },
       "targets": [
         {
@@ -3970,7 +4129,7 @@
       "type": "timeseries",
       "title": "CPU kullanımı (%)",
       "description": "",
-      "id": 45,
+      "id": 31,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3979,7 +4138,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 98
+        "y": 96
       },
       "targets": [
         {
@@ -4055,7 +4214,7 @@
       "type": "timeseries",
       "title": "CPU iowait / steal / system (%)",
       "description": "iowait: CPU diski bekliyor. steal: sanallaştırma katmanı CPU'yu başka VM'e veriyor. system: çekirdek yükü.",
-      "id": 46,
+      "id": 32,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4064,7 +4223,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 98
+        "y": 96
       },
       "targets": [
         {
@@ -4136,7 +4295,7 @@
       "type": "timeseries",
       "title": "Load5 / çekirdek",
       "description": "1 üzerinde kalıcı değer: çalışmayı bekleyen iş kuyruğu (CPU veya I/O doygunluğu).",
-      "id": 47,
+      "id": 33,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4145,7 +4304,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 98
+        "y": 96
       },
       "targets": [
         {
@@ -4221,7 +4380,7 @@
       "type": "timeseries",
       "title": "RAM kullanımı (%)",
       "description": "",
-      "id": 48,
+      "id": 34,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4230,7 +4389,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 106
+        "y": 104
       },
       "targets": [
         {
@@ -4306,7 +4465,7 @@
       "type": "timeseries",
       "title": "Bellek dağılımı",
       "description": "DB sunucularında page cache'in büyük olması normaldir ve iyidir; okumaları hızlandırır.",
-      "id": 49,
+      "id": 35,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4315,7 +4474,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 106
+        "y": 104
       },
       "targets": [
         {
@@ -4409,7 +4568,7 @@
       "type": "timeseries",
       "title": "Swap kullanımı ve swap trafiği",
       "description": "Kullanılan swap'tan çok swap TRAFİĞİ önemlidir: sayfa/sn > 0 sürekli ise bellek yetersiz.",
-      "id": 50,
+      "id": 36,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4418,7 +4577,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 106
+        "y": 104
       },
       "targets": [
         {
@@ -4505,7 +4664,7 @@
       "type": "timeseries",
       "title": "Disk doluluğu (%)",
       "description": "",
-      "id": 51,
+      "id": 37,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4514,7 +4673,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 114
+        "y": 112
       },
       "targets": [
         {
@@ -4605,7 +4764,7 @@
       "type": "timeseries",
       "title": "24 saat sonra tahmini boş alan",
       "description": "Son 6 saatin eğilimiyle 24 saat sonrası. Kesikli çizginin (0) altına inen mount point dolacak.",
-      "id": 52,
+      "id": 38,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4614,7 +4773,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 114
+        "y": 112
       },
       "targets": [
         {
@@ -4690,7 +4849,7 @@
       "type": "timeseries",
       "title": "Disk gecikmesi (ms)",
       "description": "Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.",
-      "id": 53,
+      "id": 39,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4699,7 +4858,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 122
+        "y": 120
       },
       "targets": [
         {
@@ -4790,7 +4949,7 @@
       "type": "timeseries",
       "title": "Disk meşguliyeti (%util)",
       "description": "",
-      "id": 54,
+      "id": 40,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4799,7 +4958,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 122
+        "y": 120
       },
       "targets": [
         {
@@ -4875,7 +5034,7 @@
       "type": "timeseries",
       "title": "Disk okuma / yazma (bayt/sn)",
       "description": "",
-      "id": 55,
+      "id": 41,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4884,7 +5043,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 130
+        "y": 128
       },
       "targets": [
         {
@@ -4967,7 +5126,7 @@
       "type": "timeseries",
       "title": "Disk IOPS",
       "description": "",
-      "id": 56,
+      "id": 42,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4976,7 +5135,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 130
+        "y": 128
       },
       "targets": [
         {
@@ -5059,7 +5218,7 @@
       "type": "timeseries",
       "title": "Ağ trafiği",
       "description": "",
-      "id": 57,
+      "id": 43,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5068,7 +5227,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 138
+        "y": 136
       },
       "targets": [
         {
@@ -5151,7 +5310,7 @@
       "type": "timeseries",
       "title": "Ağ hataları ve TCP",
       "description": "Listen overflow: bağlantı kuyruğu taşıyor. Retransmit artışı: ağ kaybı veya tıkanıklık.",
-      "id": 58,
+      "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5160,7 +5319,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 138
+        "y": 136
       },
       "targets": [
         {
@@ -5254,20 +5413,20 @@
       "type": "row",
       "title": "Servisler — systemd (veritabanı ve exporter servisleri)",
       "collapsed": false,
-      "id": 59,
+      "id": 45,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 146
+        "y": 144
       }
     },
     {
       "type": "state-timeline",
       "title": "Servis durumu zaman çizelgesi",
-      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün.",
-      "id": 60,
+      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.",
+      "id": 46,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5276,7 +5435,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 147
+        "y": 145
       },
       "targets": [
         {
@@ -5284,7 +5443,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or node_systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"})",
+          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) or (node_systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
           "legendFormat": "{{host}} · {{name}}",
           "refId": "A",
           "range": true,
@@ -5354,7 +5513,7 @@
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 61,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5363,7 +5522,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 157
+        "y": 155
       },
       "targets": [
         {
@@ -5371,7 +5530,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or node_systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"})",
+          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) or (node_systemd_unit_state{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -5383,7 +5542,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} > 0) or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} > 0)))",
+          "expr": "max by (host, name) (time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0 or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(node_systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0))",
           "legendFormat": "",
           "refId": "B",
           "range": false,
@@ -5395,7 +5554,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (increase(systemd_service_restart_total{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}[24h]))",
+          "expr": "max by (host, name) (increase((systemd_service_restart_total{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_service_restart_total{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))[24h]))",
           "legendFormat": "",
           "refId": "C",
           "range": false,
@@ -5407,7 +5566,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) (systemd_unit_tasks_current{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"})",
+          "expr": "max by (host, name) ((systemd_unit_tasks_current{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_current{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
           "legendFormat": "",
           "refId": "D",
           "range": false,
@@ -5419,7 +5578,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (host, name) (systemd_unit_tasks_current{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} / systemd_unit_tasks_max{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"})",
+          "expr": "100 * max by (host, name) ((systemd_unit_tasks_current{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_current{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) / on (host, name) (systemd_unit_tasks_max{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_unit_tasks_max{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")))",
           "legendFormat": "",
           "refId": "E",
           "range": false,
@@ -5698,7 +5857,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 62,
+      "id": 48,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5707,7 +5866,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 157
+        "y": 155
       },
       "targets": [
         {
@@ -5715,7 +5874,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, name) ((systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1) or (node_systemd_unit_state{host=~\"$host\", state=\"failed\"} == 1))",
+          "expr": "max by (host, name) (((systemd_unit_state{host=~\"$host\", state=\"failed\"} or label_replace(systemd_unit_state{instance=~\"($host):.*\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) == 1) or ((node_systemd_unit_state{host=~\"$host\", state=\"failed\"} or label_replace(node_systemd_unit_state{instance=~\"($host):.*\", state=\"failed\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) == 1))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -5823,7 +5982,7 @@
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
-      "id": 63,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5832,7 +5991,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 166
+        "y": 164
       },
       "targets": [
         {
@@ -5840,7 +5999,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, name) (increase(systemd_service_restart_total{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}[$__rate_interval]))",
+          "expr": "sum by (host, name) (increase((systemd_service_restart_total{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_service_restart_total{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))[$__rate_interval]))",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,
@@ -5908,7 +6067,7 @@
       "type": "timeseries",
       "title": "Servis çalışma süresi (düşüş = restart)",
       "description": "Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.",
-      "id": 64,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5917,7 +6076,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 166
+        "y": 164
       },
       "targets": [
         {
@@ -5925,7 +6084,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} > 0) or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} > 0))",
+          "expr": "time() - ((systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0 or (node_systemd_unit_start_time_seconds{host=~\"$host\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"} or label_replace(node_systemd_unit_start_time_seconds{instance=~\"($host):.*\", name=~\"mysql.*|mysqld.*|mariadb.*|.*exporter.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\")) > 0)",
           "legendFormat": "{{host}} {{name}}",
           "refId": "A",
           "range": true,
@@ -5989,20 +6148,20 @@
       "type": "row",
       "title": "Süreçler — process exporter",
       "collapsed": false,
-      "id": 65,
+      "id": 51,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 173
+        "y": 171
       }
     },
     {
       "type": "timeseries",
       "title": "Süreç CPU (çekirdek)",
       "description": "1 = bir çekirdeğin tamamı.",
-      "id": 66,
+      "id": 52,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6011,7 +6170,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 174
+        "y": 172
       },
       "targets": [
         {
@@ -6083,7 +6242,7 @@
       "type": "timeseries",
       "title": "Süreç bellek (RSS)",
       "description": "",
-      "id": 67,
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6092,7 +6251,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 174
+        "y": 172
       },
       "targets": [
         {
@@ -6164,7 +6323,7 @@
       "type": "timeseries",
       "title": "Süreç disk I/O",
       "description": "",
-      "id": 68,
+      "id": 54,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6173,7 +6332,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 174
+        "y": 172
       },
       "targets": [
         {
@@ -6256,7 +6415,7 @@
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
       "description": "PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.",
-      "id": 69,
+      "id": 55,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6265,7 +6424,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 182
+        "y": 180
       },
       "targets": [
         {
@@ -6348,7 +6507,7 @@
       "type": "timeseries",
       "title": "Açık dosya limiti doluluğu (%)",
       "description": "ulimit -n doluluğu. %80 üzeri 'too many open files' riski.",
-      "id": 70,
+      "id": 56,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6357,7 +6516,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 182
+        "y": 180
       },
       "targets": [
         {
@@ -6433,7 +6592,7 @@
       "type": "timeseries",
       "title": "Süreç yaşı (düşüş = restart)",
       "description": "",
-      "id": 71,
+      "id": 57,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6442,7 +6601,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 182
+        "y": 180
       },
       "targets": [
         {
