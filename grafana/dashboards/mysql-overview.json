@@ -5423,10 +5423,157 @@
       }
     },
     {
+      "type": "table",
+      "title": "Exporter kapsamı — seçili host'larda hangi exporter'lar var?",
+      "description": "Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.",
+      "id": 46,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 145
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, exporter, job) (label_replace(up{host=~\"($host)(:[0-9]+)?\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(up{instance=~\"($host):.*\"}, \"host\", \"$1\", \"instance\", \"([^:]+):.*\"))",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "exporter",
+                "job",
+                "Value"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value": "Durum"
+            },
+            "indexByName": {
+              "host": 0,
+              "exporter": 1,
+              "job": 2,
+              "Value": 3
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Durum",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Durum"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DOWN",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "UP",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
       "type": "state-timeline",
       "title": "Servis durumu zaman çizelgesi",
       "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: Explore'da {__name__=~\".*systemd_unit_state\"} sorgusuyla metrik adını ve host/instance label'larını kontrol edin.",
-      "id": 46,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5435,7 +5582,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 145
+        "y": 151
       },
       "targets": [
         {
@@ -5489,7 +5636,8 @@
             "fillOpacity": 85,
             "lineWidth": 0,
             "spanNulls": false
-          }
+          },
+          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
         },
         "overrides": []
       },
@@ -5513,7 +5661,7 @@
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 47,
+      "id": 48,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5522,7 +5670,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 155
+        "y": 161
       },
       "targets": [
         {
@@ -5648,7 +5796,8 @@
             "cellOptions": {
               "type": "auto"
             }
-          }
+          },
+          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
         },
         "overrides": [
           {
@@ -5857,7 +6006,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 48,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5866,7 +6015,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 155
+        "y": 161
       },
       "targets": [
         {
@@ -5917,7 +6066,8 @@
             "cellOptions": {
               "type": "auto"
             }
-          }
+          },
+          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
         },
         "overrides": [
           {
@@ -5982,7 +6132,7 @@
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
-      "id": 49,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5991,7 +6141,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 164
+        "y": 170
       },
       "targets": [
         {
@@ -6042,7 +6192,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
         },
         "overrides": []
       },
@@ -6067,7 +6218,7 @@
       "type": "timeseries",
       "title": "Servis çalışma süresi (düşüş = restart)",
       "description": "Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.",
-      "id": 50,
+      "id": 51,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6076,7 +6227,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 164
+        "y": 170
       },
       "targets": [
         {
@@ -6123,7 +6274,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
         },
         "overrides": []
       },
@@ -6148,20 +6300,20 @@
       "type": "row",
       "title": "Süreçler — process exporter",
       "collapsed": false,
-      "id": 51,
+      "id": 52,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 171
+        "y": 177
       }
     },
     {
       "type": "timeseries",
       "title": "Süreç CPU (çekirdek)",
       "description": "1 = bir çekirdeğin tamamı.",
-      "id": 52,
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6170,7 +6322,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 172
+        "y": 178
       },
       "targets": [
         {
@@ -6242,7 +6394,7 @@
       "type": "timeseries",
       "title": "Süreç bellek (RSS)",
       "description": "",
-      "id": 53,
+      "id": 54,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6251,7 +6403,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 172
+        "y": 178
       },
       "targets": [
         {
@@ -6323,7 +6475,7 @@
       "type": "timeseries",
       "title": "Süreç disk I/O",
       "description": "",
-      "id": 54,
+      "id": 55,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6332,7 +6484,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 172
+        "y": 178
       },
       "targets": [
         {
@@ -6415,7 +6567,7 @@
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
       "description": "PostgreSQL'de süreç sayısı ≈ bağlantı sayısı; ani artış bağlantı fırtınasıdır.",
-      "id": 55,
+      "id": 56,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6424,7 +6576,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 180
+        "y": 186
       },
       "targets": [
         {
@@ -6507,7 +6659,7 @@
       "type": "timeseries",
       "title": "Açık dosya limiti doluluğu (%)",
       "description": "ulimit -n doluluğu. %80 üzeri 'too many open files' riski.",
-      "id": 56,
+      "id": 57,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6516,7 +6668,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 180
+        "y": 186
       },
       "targets": [
         {
@@ -6592,7 +6744,7 @@
       "type": "timeseries",
       "title": "Süreç yaşı (düşüş = restart)",
       "description": "",
-      "id": 57,
+      "id": 58,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6601,7 +6753,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 180
+        "y": 186
       },
       "targets": [
         {

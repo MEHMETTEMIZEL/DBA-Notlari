@@ -382,6 +382,14 @@ def service_rows(b, unit_re, proc_re):
             sd("systemd_unit_start_time_seconds", UN, "changes(%s[" + rng + "])"))
 
     b.row("Servisler — systemd (veritabanı ve exporter servisleri)")
+    b.table("Exporter kapsamı — seçili host'larda hangi exporter'lar var?",
+            [('max by (host, exporter, job) (label_replace(up{host=~"($host)(:[0-9]+)?"}, "host", "$1", "host", "([^:]+).*")'
+              ' or label_replace(up{instance=~"($host):.*"}, "host", "$1", "instance", "([^:]+):.*"))', "Durum")],
+            ["host", "exporter", "job"], w=24, h=6, sort=("Durum", False),
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP}},
+            desc="Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; "
+                 "aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.")
+    first_sd = len(b.panels)
     b.timeline("Servis durumu zaman çizelgesi", ACTIVE, "{{host}} · {{name}}", h=10,
                mappings=vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), th=TH_UP,
                desc="Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. "
@@ -407,6 +415,9 @@ def service_rows(b, unit_re, proc_re):
          w=12, h=7, bars=True, th=TH_ZERO_BAD)
     b.ts("Servis çalışma süresi (düşüş = restart)", [("time() - " + START, "{{host}} {{name}}")],
          unit="s", w=12, h=7, desc="Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.")
+
+    for pnl in b.panels[first_sd:]:
+        pnl["fieldConfig"]["defaults"]["noValue"] = "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
 
     P = '{@H, groupname=~"' + proc_re + '"}'
     b.row("Süreçler — process exporter")
