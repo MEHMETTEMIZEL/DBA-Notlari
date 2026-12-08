@@ -454,13 +454,32 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
          unit="s", w=8)
 
 
+HAPROXY_STATE_MAP = vmap({3: ("AKTİF — trafik alıyor", "green"),
+                          2: ("BEKLEMEDE — health check'e göre devre dışı", "blue"),
+                          6: ("BAKIMDA (MAINT)", "orange"),
+                          0: ("KESİNTİ — backend'de aktif sunucu yok", "red"),
+                          4: ("KESİNTİ — backend'de aktif sunucu yok", "red")})
+
+
 def haproxy_rows(b):
-    b.row("HAProxy (cluster bazında, role=\"haproxy\")")
-    b.timeline("Backend sunucu durumu (zaman çizelgesi)",
-               'max by (host, proxy, backend, server) (haproxy_server_status{@HA, state="UP"} or haproxy_server_up{@HA})',
-               "{{host}} → {{proxy}}{{backend}} / {{server}}", w=12, h=8, mappings=UP_MAP, th=TH_UP,
-               desc="HAProxy health check'ine göre her backend sunucusu. Failover anında write backend'inde UP olan sunucunun değiştiğini görürsünüz.")
+    # Yeni (proxy label'lı) ve eski (backend/frontend label'lı) HAProxy metriklerini tek proxy label'ında birleştirir.
     PX = lambda m, lbl: ('max by (host, proxy) (%s{@HA, proxy!=""} or label_replace(%s{@HA}, "proxy", "$1", "%s", "(.+)"))' % (m, m, lbl))
+    SV = lambda m, extra="": ('max by (host, proxy, server) (%s{@HA, proxy!=""%s} or label_replace(%s{@HA%s}, "proxy", "$1", "backend", "(.+)"))'
+                              % (m, extra, m, extra))
+    UP = "(" + SV("haproxy_server_status", ', state="UP"') + " or " + SV("haproxy_server_up") + ")"
+    MAINT = "(" + SV("haproxy_server_status", ', state="MAINT"') + " or " + UP + " * 0)"
+    # durum kodu = sunucu UP (1) + backend'de en az bir UP sunucu var (2) + bakımda (4)
+    STATE = UP + " + on (host, proxy) group_left () (2 * max by (host, proxy) " + UP + ") + 4 * " + MAINT
+
+    b.row("HAProxy (cluster bazında, role=\"haproxy\")")
+    b.timeline("Trafik hangi DB node'una gidiyor? (backend → sunucu)", STATE,
+               "{{proxy}} → {{server}}  ({{host}})", w=24, h=8, mappings=HAPROXY_STATE_MAP,
+               th=steps(("red", None), ("blue", 2), ("green", 3)),
+               desc="Her satır bir backend'deki bir DB sunucusu. YEŞİL: health check geçiyor, trafik bu sunucuya gidiyor. "
+                    "MAVİ: sunucu sağlam olabilir ama bu backend için seçilmemiş; örneğin primary (write) backend'inde replikalar "
+                    "Patroni health check'i (/primary) geçmediği için normalde MAVİ görünür, bu bir hata değildir. "
+                    "KIRMIZI: backend'de hiç aktif sunucu yok, o porta gelen uygulama bağlanamaz. "
+                    "Failover anı: write backend'inde yeşilin bir sunucudan diğerine geçtiği an.")
     b.table("Backend'ler",
             [(PX("haproxy_backend_active_servers", "backend"), "Aktif sunucu"),
              (PX("haproxy_backend_backup_servers", "backend"), "Yedek sunucu"),
@@ -478,13 +497,16 @@ def haproxy_rows(b):
             desc="Frontend'in maxconn'a göre doluluğu. %100'e ulaşınca yeni bağlantılar kuyrukta bekler veya reddedilir; "
                  "DB'ye hiç ulaşmayan bağlantı hataları buradan çıkar.")
     b.ts("Sunucu başına aktif oturum",
-         [('max by (host, proxy, backend, server) (haproxy_server_current_sessions{@HA})', "{{host}} {{proxy}}{{backend}}/{{server}}")],
+         [(SV("haproxy_server_current_sessions"), "{{proxy}} → {{server}} ({{host}})")],
          w=12, desc="Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.")
+    RX = lambda m: ('sum by (host, proxy) (rate(%s{@HA, proxy!=""}[RATE]) or label_replace(rate(%s{@HA}[RATE]), "proxy", "$1", "backend", "(.+)"))' % (m, m))
     b.ts("Bağlantı hataları ve yeniden denemeler",
-         [('sum by (host, proxy, backend) (rate(haproxy_backend_connection_errors_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} bağlantı hatası"),
-          ('sum by (host, proxy, backend) (rate(haproxy_backend_retry_warnings_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} retry"),
-          ('sum by (host, proxy, backend) (rate(haproxy_backend_redispatch_warnings_total{@HA}[RATE]))', "{{host}} {{proxy}}{{backend}} redispatch")],
-         unit="ops", w=12, th=TH_ZERO_BAD)
+         [(RX("haproxy_backend_connection_errors_total"), "{{proxy}} bağlantı hatası ({{host}})"),
+          (RX("haproxy_backend_retry_warnings_total"), "{{proxy}} retry ({{host}})"),
+          (RX("haproxy_backend_redispatch_warnings_total"), "{{proxy}} redispatch ({{host}})")],
+         unit="ops", w=24, h=7, th=TH_ZERO_BAD,
+         desc="Bağlantı hatası: HAProxy DB sunucusuna bağlanamadı. Retry/redispatch: bağlantı başka denemeye veya sunucuya aktarıldı. "
+              "Failover anında kısa bir sıçrama normaldir; sürekli değer ağ veya DB tarafında sorun demektir.")
 
 
 def patroni_rows(b):

@@ -4527,8 +4527,8 @@
     },
     {
       "type": "state-timeline",
-      "title": "Backend sunucu durumu (zaman çizelgesi)",
-      "description": "HAProxy health check'ine göre her backend sunucusu. Failover anında write backend'inde UP olan sunucunun değiştiğini görürsünüz.",
+      "title": "Trafik hangi DB node'una gidiyor? (backend → sunucu)",
+      "description": "Her satır bir backend'deki bir DB sunucusu. YEŞİL: health check geçiyor, trafik bu sunucuya gidiyor. MAVİ: sunucu sağlam olabilir ama bu backend için seçilmemiş; örneğin primary (write) backend'inde replikalar Patroni health check'i (/primary) geçmediği için normalde MAVİ görünür, bu bir hata değildir. KIRMIZI: backend'de hiç aktif sunucu yok, o porta gelen uygulama bağlanamaz. Failover anı: write backend'inde yeşilin bir sunucudan diğerine geçtiği an.",
       "id": 40,
       "datasource": {
         "type": "prometheus",
@@ -4536,7 +4536,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 133
       },
@@ -4546,8 +4546,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, proxy, backend, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"} or haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} → {{proxy}}{{backend}} / {{server}}",
+          "expr": "(max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)",
+          "legendFormat": "{{proxy}} → {{server}}  ({{host}})",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4559,15 +4559,30 @@
             {
               "type": "value",
               "options": {
-                "0": {
-                  "text": "DOWN",
-                  "color": "red",
+                "3": {
+                  "text": "AKTİF — trafik alıyor",
+                  "color": "green",
                   "index": 0
                 },
-                "1": {
-                  "text": "UP",
-                  "color": "green",
+                "2": {
+                  "text": "BEKLEMEDE — health check'e göre devre dışı",
+                  "color": "blue",
                   "index": 1
+                },
+                "6": {
+                  "text": "BAKIMDA (MAINT)",
+                  "color": "orange",
+                  "index": 2
+                },
+                "0": {
+                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "color": "red",
+                  "index": 3
+                },
+                "4": {
+                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "color": "red",
+                  "index": 4
                 }
               }
             }
@@ -4580,8 +4595,12 @@
                 "value": null
               },
               {
+                "color": "blue",
+                "value": 2
+              },
+              {
                 "color": "green",
-                "value": 1
+                "value": 3
               }
             ]
           },
@@ -4624,8 +4643,8 @@
       "gridPos": {
         "h": 8,
         "w": 6,
-        "x": 12,
-        "y": 133
+        "x": 0,
+        "y": 141
       },
       "targets": [
         {
@@ -4787,8 +4806,8 @@
       "gridPos": {
         "h": 8,
         "w": 6,
-        "x": 18,
-        "y": 133
+        "x": 6,
+        "y": 141
       },
       "targets": [
         {
@@ -4958,7 +4977,7 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 141
       },
       "targets": [
@@ -4967,8 +4986,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, proxy, backend, server) (haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}{{backend}}/{{server}}",
+          "expr": "max by (host, proxy, server) (haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "{{proxy}} → {{server}} ({{host}})",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5030,17 +5049,17 @@
     {
       "type": "timeseries",
       "title": "Bağlantı hataları ve yeniden denemeler",
-      "description": "",
+      "description": "Bağlantı hatası: HAProxy DB sunucusuna bağlanamadı. Retry/redispatch: bağlantı başka denemeye veya sunucuya aktarıldı. Failover anında kısa bir sıçrama normaldir; sürekli değer ağ veya DB tarafında sorun demektir.",
       "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 141
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 149
       },
       "targets": [
         {
@@ -5048,8 +5067,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_connection_errors_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} bağlantı hatası",
+          "expr": "sum by (host, proxy) (rate(haproxy_backend_connection_errors_total{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"}[$__rate_interval]) or label_replace(rate(haproxy_backend_connection_errors_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]), \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "{{proxy}} bağlantı hatası ({{host}})",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5059,8 +5078,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_retry_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} retry",
+          "expr": "sum by (host, proxy) (rate(haproxy_backend_retry_warnings_total{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"}[$__rate_interval]) or label_replace(rate(haproxy_backend_retry_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]), \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "{{proxy}} retry ({{host}})",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5070,8 +5089,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host, proxy, backend) (rate(haproxy_backend_redispatch_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} {{proxy}}{{backend}} redispatch",
+          "expr": "sum by (host, proxy) (rate(haproxy_backend_redispatch_warnings_total{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"}[$__rate_interval]) or label_replace(rate(haproxy_backend_redispatch_warnings_total{cluster=~\"$cluster\", role=\"haproxy\"}[$__rate_interval]), \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "{{proxy}} redispatch ({{host}})",
           "refId": "C",
           "range": true,
           "instant": false
@@ -5144,7 +5163,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 149
+        "y": 156
       }
     },
     {
@@ -5160,7 +5179,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 150
+        "y": 157
       },
       "targets": [
         {
@@ -5713,7 +5732,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 157
+        "y": 164
       },
       "targets": [
         {
@@ -5798,7 +5817,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 157
+        "y": 164
       },
       "targets": [
         {
@@ -5879,7 +5898,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 157
+        "y": 164
       },
       "targets": [
         {
@@ -5964,7 +5983,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 165
+        "y": 172
       },
       "targets": [
         {
@@ -6049,7 +6068,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 165
+        "y": 172
       },
       "targets": [
         {
@@ -6152,7 +6171,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 165
+        "y": 172
       },
       "targets": [
         {
@@ -6248,7 +6267,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 173
+        "y": 180
       },
       "targets": [
         {
@@ -6348,7 +6367,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 173
+        "y": 180
       },
       "targets": [
         {
@@ -6433,7 +6452,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 181
+        "y": 188
       },
       "targets": [
         {
@@ -6533,7 +6552,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 181
+        "y": 188
       },
       "targets": [
         {
@@ -6618,7 +6637,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 189
+        "y": 196
       },
       "targets": [
         {
@@ -6710,7 +6729,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 189
+        "y": 196
       },
       "targets": [
         {
@@ -6802,7 +6821,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 197
+        "y": 204
       },
       "targets": [
         {
@@ -6894,7 +6913,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 197
+        "y": 204
       },
       "targets": [
         {
@@ -6994,7 +7013,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 212
       }
     },
     {
@@ -7010,7 +7029,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 213
       },
       "targets": [
         {
@@ -7157,7 +7176,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 212
+        "y": 219
       },
       "targets": [
         {
@@ -7502,7 +7521,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 212
+        "y": 219
       },
       "targets": [
         {
@@ -7628,7 +7647,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 221
+        "y": 228
       },
       "targets": [
         {
@@ -7716,7 +7735,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 227
+        "y": 234
       },
       "targets": [
         {
@@ -7802,7 +7821,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 227
+        "y": 234
       },
       "targets": [
         {
@@ -7881,7 +7900,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 234
+        "y": 241
       }
     },
     {
@@ -7897,7 +7916,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 235
+        "y": 242
       },
       "targets": [
         {
@@ -7978,7 +7997,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 235
+        "y": 242
       },
       "targets": [
         {
@@ -8059,7 +8078,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 235
+        "y": 242
       },
       "targets": [
         {
@@ -8151,7 +8170,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 243
+        "y": 250
       },
       "targets": [
         {
@@ -8243,7 +8262,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 243
+        "y": 250
       },
       "targets": [
         {
@@ -8328,7 +8347,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 243
+        "y": 250
       },
       "targets": [
         {
