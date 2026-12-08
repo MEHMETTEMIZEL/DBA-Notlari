@@ -236,7 +236,7 @@
     {
       "type": "table",
       "title": "Instance durumu",
-      "description": "Her instance tek satır; kaç node seçilirse seçilsin okunur kalır. DOWN olan en üstte. Idle in tx: transaction açıp bekleyen oturum; kilit tutar ve vacuum'u engeller. En uzun transaction 30 dk'yı aşarsa bloat birikir. Replika gecikmesi sadece replikalarda dolar.",
+      "description": "Her instance tek satır; kaç node seçilirse seçilsin okunur kalır. DOWN olan en üstte. Idle in tx: transaction açıp bekleyen oturum; kilit tutar ve vacuum'u engeller. En uzun transaction 30 dk'yı aşarsa bloat birikir. Replika gecikmesi sadece replikalarda dolar. Database değişkeni Aktif sorgu, Idle in tx, TPS, Cache hit ve En uzun transaction sütunlarını filtreler; Bağlantı % her zaman instance'ın tamamıdır.",
       "id": 2,
       "datasource": {
         "type": "prometheus",
@@ -2168,8 +2168,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Blok okuma/yazma süresi (track_io_timing)",
-      "description": "track_io_timing = on gerekir. Sorguların I/O beklemesinde geçirdiği toplam süre.",
+      "title": "I/O bekleme süresi (saniye / saniye)",
+      "description": "Tüm sorguların her saniyede blok okuma/yazma beklemesinde geçirdiği toplam süre. 1 = o saniye boyunca toplamda bir oturum sürekli diski bekledi; 4 = dört oturum. track_io_timing = on gerekir (kapalıysa panel boş kalır).",
       "id": 14,
       "datasource": {
         "type": "prometheus",
@@ -2187,8 +2187,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host) (rate(pg_stat_database_blk_read_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", datname=~\"$database\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} okuma ms/sn",
+          "expr": "sum by (host) (rate(pg_stat_database_blk_read_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", datname=~\"$database\"}[$__rate_interval])) / 1000",
+          "legendFormat": "{{host}} okuma",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2198,8 +2198,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host) (rate(pg_stat_database_blk_write_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", datname=~\"$database\"}[$__rate_interval]))",
-          "legendFormat": "{{host}} yazma ms/sn",
+          "expr": "sum by (host) (rate(pg_stat_database_blk_write_time{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\", datname=~\"$database\"}[$__rate_interval])) / 1000",
+          "legendFormat": "{{host}} yazma",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2207,7 +2207,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
+          "unit": "short",
           "min": null,
           "max": null,
           "custom": {
@@ -2223,7 +2223,7 @@
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "dashed"
             }
           },
           "thresholds": {
@@ -2232,6 +2232,14 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 4
               }
             ]
           },
@@ -2639,7 +2647,7 @@
     {
       "type": "timeseries",
       "title": "WAL farkı (primary → replika, bayt)",
-      "description": "",
+      "description": "Primary'nin ürettiği ama replikanın henüz uygulamadığı WAL miktarı. Sadece primary'de dolar (pg_stat_replication); her çizgi bir replika. Saniye cinsinden gecikme soldaki panelde (replikada ölçülür).",
       "id": 20,
       "datasource": {
         "type": "prometheus",
@@ -2928,102 +2936,17 @@
     },
     {
       "type": "timeseries",
-      "title": "Slot'un güvenle tutabileceği WAL (safe_wal_size)",
-      "description": "max_slot_wal_keep_size tanımlıysa anlamlıdır; sıfıra yaklaşan slot geçersiz kalmak üzere.",
+      "title": "WAL boyutu",
+      "description": "pg_wal dizininin boyutu (wal collector). Sürekli büyüme: arşivleme veya slot sorunu.",
       "id": 22,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 7,
+        "w": 24,
         "x": 0,
-        "y": 68
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "pg_replication_slot_safe_wal_size_bytes{job=~\"$job\", cluster=~\"$cluster\", instance=~\"$instance\"}",
-          "legendFormat": "{{host}} {{slot_name}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": null,
-          "max": null,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "gradientMode": "opacity",
-            "showPoints": "never",
-            "spanNulls": true,
-            "lineInterpolation": "smooth",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1073741824
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max",
-            "mean"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "WAL boyutu",
-      "description": "pg_wal dizininin boyutu (wal collector). Sürekli büyüme: arşivleme veya slot sorunu.",
-      "id": 23,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
         "y": 68
       },
       "targets": [
@@ -3096,20 +3019,20 @@
       "type": "row",
       "title": "Vacuum, Bloat, Kilitler",
       "collapsed": false,
-      "id": 24,
+      "id": 23,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 76
+        "y": 75
       }
     },
     {
       "type": "table",
       "title": "Vacuum adayları: en çok dead tuple içeren 25 tablo",
       "description": "Dead % yüksek ve son autovacuum eskiyse autovacuum bu tabloya yetişemiyor: tablo bazında autovacuum_vacuum_scale_factor düşürülebilir. Boş 'Son autovacuum' = hiç autovacuum görmemiş. Tüm veritabanlarını görmek için exporter --auto-discover-databases ile çalışmalı.",
-      "id": 25,
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3118,7 +3041,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 77
+        "y": 76
       },
       "targets": [
         {
@@ -3461,7 +3384,7 @@
       "type": "table",
       "title": "Index adayları: en çok sıralı tarama yapan 25 tablo (son 1 saat)",
       "description": "Büyük tabloda seq okunan satır yüksek, index scan düşükse eksik index şüphesi. Küçük tablolarda seq scan normaldir. Sorguyu bulmak için pg_stat_statements'ta tabloyu kullanan sorgulara bakın.",
-      "id": 26,
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3470,7 +3393,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 87
+        "y": 86
       },
       "targets": [
         {
@@ -3654,7 +3577,7 @@
       "type": "timeseries",
       "title": "Kilitler (moda göre)",
       "description": "AccessExclusiveLock artışı: DDL, VACUUM FULL, LOCK TABLE.",
-      "id": 27,
+      "id": 26,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3663,7 +3586,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 97
+        "y": 96
       },
       "targets": [
         {
@@ -3734,8 +3657,8 @@
     {
       "type": "timeseries",
       "title": "Wraparound: datfrozenxid yaşı",
-      "description": "database_wraparound collector'ı gerekir. 2 milyara yaklaşırsa veritabanı yazmayı durdurur.",
-      "id": 28,
+      "description": "Veritabanlarındaki en eski dondurulmamış XID'in yaşı (eğilim için; anlık değer Veritabanları tablosunda). autovacuum_freeze_max_age (varsayılan 200 milyon) aşılınca zorunlu anti-wraparound vacuum başlar; bu normaldir. Yaş bunun çok üstünde büyümeye devam ediyorsa vacuum yetişemiyor: uzun transaction, pasif slot veya prepared transaction arayın. ~2,1 milyarda veritabanı yazmayı durdurur. database_wraparound collector'ı gerekir.",
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3744,7 +3667,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 97
+        "y": 96
       },
       "targets": [
         {
@@ -3824,20 +3747,20 @@
       "type": "row",
       "title": "Sorgular (pg_stat_statements collector)",
       "collapsed": false,
-      "id": 29,
+      "id": 28,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 105
+        "y": 104
       }
     },
     {
       "type": "timeseries",
       "title": "En çok zaman harcayan 10 sorgu (sn/sn)",
       "description": "Seçili zaman aralığının tamamında en çok zaman harcayan 10 sorgu; liste aralık boyunca sabit kalır. postgres_exporter --collector.stat_statements gerekir. queryid ile pg_stat_statements'ta sorgu metnine bakın. (Prometheus 2.33+ gerekir: @ end())",
-      "id": 30,
+      "id": 29,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3846,7 +3769,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 106
+        "y": 105
       },
       "targets": [
         {
@@ -3918,7 +3841,7 @@
       "type": "timeseries",
       "title": "En çok çalışan 10 sorgu (çağrı/sn)",
       "description": "Seçili aralıkta en çok çağrılan 10 sorgu; liste aralık boyunca sabit kalır.",
-      "id": 31,
+      "id": 30,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3927,7 +3850,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 106
+        "y": 105
       },
       "targets": [
         {
@@ -3999,20 +3922,20 @@
       "type": "row",
       "title": "Patroni (PostgreSQL HA)",
       "collapsed": false,
-      "id": 32,
+      "id": 31,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 114
+        "y": 113
       }
     },
     {
       "type": "state-timeline",
       "title": "Node rolü (zaman çizelgesi)",
       "description": "LEADER'ın bir node'dan diğerine geçtiği an failover/switchover anıdır.",
-      "id": 33,
+      "id": 32,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4021,7 +3944,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 115
+        "y": 114
       },
       "targets": [
         {
@@ -4095,7 +4018,7 @@
       "type": "stat",
       "title": "Leader yok (cluster unlocked)",
       "description": "1 ise cluster'da leader kilidi alınmamış: yazma yapılamaz.",
-      "id": 34,
+      "id": 33,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4104,7 +4027,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 121
+        "y": 120
       },
       "targets": [
         {
@@ -4179,7 +4102,7 @@
       "type": "stat",
       "title": "Failover (24 saat)",
       "description": "Timeline değişimi = failover/switchover. Planlı değilse Patroni loglarını inceleyin.",
-      "id": 35,
+      "id": 34,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4188,7 +4111,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 121
+        "y": 120
       },
       "targets": [
         {
@@ -4247,7 +4170,7 @@
       "type": "stat",
       "title": "Bakım modu (pause)",
       "description": "Pause modunda Patroni otomatik failover YAPMAZ. Bakım bittiyse resume edin.",
-      "id": 36,
+      "id": 35,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4256,7 +4179,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 121
+        "y": 120
       },
       "targets": [
         {
@@ -4331,7 +4254,7 @@
       "type": "stat",
       "title": "Restart bekliyor",
       "description": "Restart gerektiren bir parametre değişmiş ama uygulanmamış.",
-      "id": 37,
+      "id": 36,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4340,7 +4263,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 121
+        "y": 120
       },
       "targets": [
         {
@@ -4415,7 +4338,7 @@
       "type": "timeseries",
       "title": "Replika replay gecikmesi (bayt)",
       "description": "",
-      "id": 38,
+      "id": 37,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4424,7 +4347,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 125
+        "y": 124
       },
       "targets": [
         {
@@ -4504,7 +4427,7 @@
       "type": "timeseries",
       "title": "DCS'ye son erişim (sn önce)",
       "description": "etcd/Consul/ZooKeeper ile iletişim kopmuşsa Patroni leader kilidini yenileyemez ve demote olabilir.",
-      "id": 39,
+      "id": 38,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4513,7 +4436,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 125
+        "y": 124
       },
       "targets": [
         {
@@ -4593,20 +4516,20 @@
       "type": "row",
       "title": "HAProxy (cluster bazında, role=\"haproxy\")",
       "collapsed": false,
-      "id": 40,
+      "id": 39,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 133
+        "y": 132
       }
     },
     {
       "type": "state-timeline",
       "title": "Backend sunucu durumu (zaman çizelgesi)",
       "description": "HAProxy health check'ine göre her backend sunucusu. Failover anında write backend'inde UP olan sunucunun değiştiğini görürsünüz.",
-      "id": 41,
+      "id": 40,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4615,7 +4538,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 134
+        "y": 133
       },
       "targets": [
         {
@@ -4690,87 +4613,182 @@
       }
     },
     {
-      "type": "stat",
-      "title": "Aktif sunucu (backend başına)",
-      "description": "Write backend'inde tam olarak 1 olmalı (tek primary).",
+      "type": "table",
+      "title": "Backend'ler",
+      "description": "Aktif sunucu 0 olan backend trafiği karşılayamaz (kırmızı). Write backend'inde tam olarak 1 olmalı (tek primary); read backend'lerinde birden fazla olabilir.",
+      "id": 41,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 133
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, proxy) (haproxy_backend_active_servers{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_backend_active_servers{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, proxy) (haproxy_backend_backup_servers{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_backend_backup_servers{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, proxy) (haproxy_backend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_backend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "proxy",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Aktif sunucu",
+              "Value #B": "Yedek sunucu",
+              "Value #C": "Oturum"
+            },
+            "indexByName": {
+              "host": 0,
+              "proxy": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Aktif sunucu",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Aktif sunucu"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Frontend'ler",
+      "description": "Frontend'in maxconn'a göre doluluğu. %100'e ulaşınca yeni bağlantılar kuyrukta bekler veya reddedilir; DB'ye hiç ulaşmayan bağlantı hataları buradan çıkar.",
       "id": 42,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 6,
-        "w": 6,
-        "x": 12,
-        "y": 134
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host, proxy, backend) (haproxy_backend_active_servers{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}{{backend}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Frontend bağlantı doluluğu",
-      "description": "",
-      "id": 43,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 6,
+        "h": 8,
         "w": 6,
         "x": 18,
-        "y": 134
+        "y": 133
       },
       "targets": [
         {
@@ -4778,62 +4796,161 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * max by (host, proxy) (haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}) / max by (host, proxy) (haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\"})",
-          "legendFormat": "{{host}} {{proxy}}",
+          "expr": "max by (host, proxy) (haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"frontend\", \"(.+)\"))",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, proxy) (haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"frontend\", \"(.+)\"))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by (host, proxy) (haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_frontend_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"frontend\", \"(.+)\")) / max by (host, proxy) (haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_frontend_limit_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"frontend\", \"(.+)\"))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "host",
+                "proxy",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Oturum",
+              "Value #B": "Limit",
+              "Value #C": "Doluluk %"
+            },
+            "indexByName": {
+              "host": 0,
+              "proxy": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Doluluk %",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "decimals": null,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 85
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Doluluk %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
       }
     },
     {
       "type": "timeseries",
       "title": "Sunucu başına aktif oturum",
       "description": "Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.",
-      "id": 44,
+      "id": 43,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4842,7 +4959,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 142
+        "y": 141
       },
       "targets": [
         {
@@ -4914,7 +5031,7 @@
       "type": "timeseries",
       "title": "Bağlantı hataları ve yeniden denemeler",
       "description": "",
-      "id": 45,
+      "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4923,7 +5040,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 142
+        "y": 141
       },
       "targets": [
         {
@@ -5021,20 +5138,20 @@
       "type": "row",
       "title": "İşletim Sistemi — seçili job/cluster'daki host'lar (node / windows exporter)",
       "collapsed": false,
-      "id": 46,
+      "id": 45,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 150
+        "y": 149
       }
     },
     {
       "type": "table",
       "title": "Host özeti",
       "description": "Sadece seçili job/cluster/instance'a ait host'lar. Renkler: yeşil normal, turuncu dikkat, kırmızı müdahale.",
-      "id": 47,
+      "id": 46,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5043,7 +5160,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 151
+        "y": 150
       },
       "targets": [
         {
@@ -5587,7 +5704,7 @@
       "type": "timeseries",
       "title": "CPU kullanımı (%)",
       "description": "",
-      "id": 48,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5596,7 +5713,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 158
+        "y": 157
       },
       "targets": [
         {
@@ -5672,7 +5789,7 @@
       "type": "timeseries",
       "title": "CPU iowait / steal / system (%)",
       "description": "iowait: CPU diski bekliyor. steal: sanallaştırma katmanı CPU'yu başka VM'e veriyor. system: çekirdek yükü.",
-      "id": 49,
+      "id": 48,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5681,7 +5798,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 158
+        "y": 157
       },
       "targets": [
         {
@@ -5753,7 +5870,7 @@
       "type": "timeseries",
       "title": "Load5 / çekirdek",
       "description": "1 üzerinde kalıcı değer: çalışmayı bekleyen iş kuyruğu (CPU veya I/O doygunluğu).",
-      "id": 50,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5762,7 +5879,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 158
+        "y": 157
       },
       "targets": [
         {
@@ -5838,7 +5955,7 @@
       "type": "timeseries",
       "title": "RAM kullanımı (%)",
       "description": "",
-      "id": 51,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5847,7 +5964,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 166
+        "y": 165
       },
       "targets": [
         {
@@ -5923,7 +6040,7 @@
       "type": "timeseries",
       "title": "Bellek dağılımı",
       "description": "DB sunucularında page cache'in büyük olması normaldir ve iyidir; okumaları hızlandırır.",
-      "id": 52,
+      "id": 51,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5932,7 +6049,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 166
+        "y": 165
       },
       "targets": [
         {
@@ -6026,7 +6143,7 @@
       "type": "timeseries",
       "title": "Swap kullanımı ve swap trafiği",
       "description": "Kullanılan swap'tan çok swap TRAFİĞİ önemlidir: sayfa/sn > 0 sürekli ise bellek yetersiz.",
-      "id": 53,
+      "id": 52,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6035,7 +6152,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 166
+        "y": 165
       },
       "targets": [
         {
@@ -6122,7 +6239,7 @@
       "type": "timeseries",
       "title": "Disk doluluğu (%)",
       "description": "",
-      "id": 54,
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6131,7 +6248,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 174
+        "y": 173
       },
       "targets": [
         {
@@ -6222,7 +6339,7 @@
       "type": "timeseries",
       "title": "24 saat sonra tahmini boş alan",
       "description": "Son 6 saatin eğilimiyle 24 saat sonrası. Kesikli çizginin (0) altına inen mount point dolacak.",
-      "id": 55,
+      "id": 54,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6231,7 +6348,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 174
+        "y": 173
       },
       "targets": [
         {
@@ -6307,7 +6424,7 @@
       "type": "timeseries",
       "title": "Disk gecikmesi (ms)",
       "description": "Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.",
-      "id": 56,
+      "id": 55,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6316,7 +6433,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 182
+        "y": 181
       },
       "targets": [
         {
@@ -6406,8 +6523,8 @@
     {
       "type": "timeseries",
       "title": "Disk meşguliyeti (%util)",
-      "description": "",
-      "id": 57,
+      "description": "Diskin en az bir I/O ile meşgul olduğu zaman oranı. Tek kafalı HDD'de %100 doygunluktur; SSD/NVMe ve SAN paralel çalıştığı için %100 util tek başına doygunluk demek değildir. Asıl gösterge disk gecikmesidir: util yüksek ama gecikme düşükse sorun yok.",
+      "id": 56,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6416,7 +6533,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 182
+        "y": 181
       },
       "targets": [
         {
@@ -6492,7 +6609,7 @@
       "type": "timeseries",
       "title": "Disk okuma / yazma (bayt/sn)",
       "description": "",
-      "id": 58,
+      "id": 57,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6501,7 +6618,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 190
+        "y": 189
       },
       "targets": [
         {
@@ -6584,7 +6701,7 @@
       "type": "timeseries",
       "title": "Disk IOPS",
       "description": "",
-      "id": 59,
+      "id": 58,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6593,7 +6710,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 190
+        "y": 189
       },
       "targets": [
         {
@@ -6676,7 +6793,7 @@
       "type": "timeseries",
       "title": "Ağ trafiği",
       "description": "",
-      "id": 60,
+      "id": 59,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6685,7 +6802,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 198
+        "y": 197
       },
       "targets": [
         {
@@ -6768,7 +6885,7 @@
       "type": "timeseries",
       "title": "Ağ hataları ve TCP",
       "description": "Listen overflow: bağlantı kuyruğu taşıyor. Retransmit artışı: ağ kaybı veya tıkanıklık.",
-      "id": 61,
+      "id": 60,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6777,7 +6894,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 198
+        "y": 197
       },
       "targets": [
         {
@@ -6871,20 +6988,20 @@
       "type": "row",
       "title": "Servisler — systemd (veritabanı ve exporter servisleri)",
       "collapsed": false,
-      "id": 62,
+      "id": 61,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 205
       }
     },
     {
       "type": "table",
       "title": "Exporter kapsamı — seçili host'larda hangi exporter'lar var?",
       "description": "Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.",
-      "id": 63,
+      "id": 62,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6893,7 +7010,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 207
+        "y": 206
       },
       "targets": [
         {
@@ -7031,7 +7148,7 @@
       "type": "state-timeline",
       "title": "Servis durumu zaman çizelgesi",
       "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.",
-      "id": 64,
+      "id": 63,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7040,7 +7157,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 213
+        "y": 212
       },
       "targets": [
         {
@@ -7119,7 +7236,7 @@
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 65,
+      "id": 64,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7128,7 +7245,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 223
+        "y": 222
       },
       "targets": [
         {
@@ -7464,7 +7581,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 66,
+      "id": 65,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7473,7 +7590,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 223
+        "y": 222
       },
       "targets": [
         {
@@ -7590,7 +7707,7 @@
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
-      "id": 67,
+      "id": 66,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7599,7 +7716,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 232
+        "y": 231
       },
       "targets": [
         {
@@ -7676,7 +7793,7 @@
       "type": "timeseries",
       "title": "Servis çalışma süresi (düşüş = restart)",
       "description": "Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.",
-      "id": 68,
+      "id": 67,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7685,7 +7802,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 232
+        "y": 231
       },
       "targets": [
         {
@@ -7758,20 +7875,20 @@
       "type": "row",
       "title": "Süreçler — process exporter",
       "collapsed": false,
-      "id": 69,
+      "id": 68,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 239
+        "y": 238
       }
     },
     {
       "type": "timeseries",
       "title": "Süreç CPU (çekirdek)",
       "description": "1 = bir çekirdeğin tamamı.",
-      "id": 70,
+      "id": 69,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7780,7 +7897,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 240
+        "y": 239
       },
       "targets": [
         {
@@ -7852,7 +7969,7 @@
       "type": "timeseries",
       "title": "Süreç bellek (RSS)",
       "description": "",
-      "id": 71,
+      "id": 70,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7861,7 +7978,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 240
+        "y": 239
       },
       "targets": [
         {
@@ -7933,7 +8050,7 @@
       "type": "timeseries",
       "title": "Süreç disk I/O",
       "description": "",
-      "id": 72,
+      "id": 71,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7942,7 +8059,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 240
+        "y": 239
       },
       "targets": [
         {
@@ -8024,8 +8141,8 @@
     {
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
-      "description": "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı. Ani artış bağlantı fırtınasıdır.",
-      "id": 73,
+      "description": "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı + ~10 arka plan süreci (checkpointer, walwriter, autovacuum, WAL sender…). Ani artış bağlantı fırtınasıdır.",
+      "id": 72,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8034,7 +8151,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 248
+        "y": 247
       },
       "targets": [
         {
@@ -8117,7 +8234,7 @@
       "type": "timeseries",
       "title": "Açık dosya limiti doluluğu (%)",
       "description": "ulimit -n doluluğu. %80 üzeri 'too many open files' riski.",
-      "id": 74,
+      "id": 73,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8126,7 +8243,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 248
+        "y": 247
       },
       "targets": [
         {
@@ -8202,7 +8319,7 @@
       "type": "timeseries",
       "title": "Süreç yaşı (düşüş = restart)",
       "description": "",
-      "id": 75,
+      "id": 74,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8211,7 +8328,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 248
+        "y": 247
       },
       "targets": [
         {

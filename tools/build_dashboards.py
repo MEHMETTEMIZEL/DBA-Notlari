@@ -336,7 +336,10 @@ def os_rows(b):
          desc="Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.")
     b.ts("Disk meşguliyeti (%util)",
          [("100 * rate(node_disk_io_time_seconds_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}}")],
-         unit="percent", w=12, maxv=100, th=steps(("green", None), ("red", 90)))
+         unit="percent", w=12, maxv=100, th=steps(("green", None), ("red", 90)),
+         desc="Diskin en az bir I/O ile meşgul olduğu zaman oranı. Tek kafalı HDD'de %100 doygunluktur; "
+              "SSD/NVMe ve SAN paralel çalıştığı için %100 util tek başına doygunluk demek değildir. "
+              "Asıl gösterge disk gecikmesidir: util yüksek ama gecikme düşükse sorun yok.")
     b.ts("Disk okuma / yazma (bayt/sn)",
          [("rate(node_disk_read_bytes_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} okuma"),
           ("rate(node_disk_written_bytes_total{@H, " + DISK_FILTER + "}[RATE])", "{{host}} {{device}} yazma")],
@@ -447,13 +450,23 @@ def haproxy_rows(b):
                'max by (host, proxy, backend, server) (haproxy_server_status{@HA, state="UP"} or haproxy_server_up{@HA})',
                "{{host}} → {{proxy}}{{backend}} / {{server}}", w=12, h=8, mappings=UP_MAP, th=TH_UP,
                desc="HAProxy health check'ine göre her backend sunucusu. Failover anında write backend'inde UP olan sunucunun değiştiğini görürsünüz.")
-    b.stat("Aktif sunucu (backend başına)",
-           'max by (host, proxy, backend) (haproxy_backend_active_servers{@HA})',
-           w=6, h=6, legend="{{host}} {{proxy}}{{backend}}", th=steps(("red", None), ("green", 1)), graph=False,
-           desc="Write backend'inde tam olarak 1 olmalı (tek primary).")
-    b.stat("Frontend bağlantı doluluğu",
-           '100 * max by (host, proxy) (haproxy_frontend_current_sessions{@HA}) / max by (host, proxy) (haproxy_frontend_limit_sessions{@HA})',
-           unit="percent", w=6, h=6, legend="{{host}} {{proxy}}", th=TH_PCT, graph=False)
+    PX = lambda m, lbl: ('max by (host, proxy) (%s{@HA, proxy!=""} or label_replace(%s{@HA}, "proxy", "$1", "%s", "(.+)"))' % (m, m, lbl))
+    b.table("Backend'ler",
+            [(PX("haproxy_backend_active_servers", "backend"), "Aktif sunucu"),
+             (PX("haproxy_backend_backup_servers", "backend"), "Yedek sunucu"),
+             (PX("haproxy_backend_current_sessions", "backend"), "Oturum")],
+            ["host", "proxy"], w=6, h=8, sort=("Aktif sunucu", False),
+            cols={"Aktif sunucu": {"decimals": 0, "th": steps(("red", None), ("green", 1))}},
+            desc="Aktif sunucu 0 olan backend trafiği karşılayamaz (kırmızı). Write backend'inde tam olarak 1 olmalı (tek primary); "
+                 "read backend'lerinde birden fazla olabilir.")
+    b.table("Frontend'ler",
+            [(PX("haproxy_frontend_current_sessions", "frontend"), "Oturum"),
+             (PX("haproxy_frontend_limit_sessions", "frontend"), "Limit"),
+             ("100 * " + PX("haproxy_frontend_current_sessions", "frontend") + " / " + PX("haproxy_frontend_limit_sessions", "frontend"), "Doluluk %")],
+            ["host", "proxy"], w=6, h=8, sort=("Doluluk %", True),
+            cols={"Doluluk %": {"unit": "percent", "decimals": 0, "th": TH_PCT}},
+            desc="Frontend'in maxconn'a göre doluluğu. %100'e ulaşınca yeni bağlantılar kuyrukta bekler veya reddedilir; "
+                 "DB'ye hiç ulaşmayan bağlantı hataları buradan çıkar.")
     b.ts("Sunucu başına aktif oturum",
          [('max by (host, proxy, backend, server) (haproxy_server_current_sessions{@HA})', "{{host}} {{proxy}}{{backend}}/{{server}}")],
          w=12, desc="Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.")
@@ -525,7 +538,9 @@ def postgresql():
                   "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 30), ("red", 300))}},
             desc="Her instance tek satır; kaç node seçilirse seçilsin okunur kalır. DOWN olan en üstte. "
                  "Idle in tx: transaction açıp bekleyen oturum; kilit tutar ve vacuum'u engeller. "
-                 "En uzun transaction 30 dk'yı aşarsa bloat birikir. Replika gecikmesi sadece replikalarda dolar.")
+                 "En uzun transaction 30 dk'yı aşarsa bloat birikir. Replika gecikmesi sadece replikalarda dolar. "
+                 "Database değişkeni Aktif sorgu, Idle in tx, TPS, Cache hit ve En uzun transaction sütunlarını filtreler; "
+                 "Bağlantı % her zaman instance'ın tamamıdır.")
 
     b.table("Veritabanları",
             [("max by (host, datname) (pg_database_size_bytes{@T, @D})", "Boyut"),
@@ -590,10 +605,13 @@ def postgresql():
     b.ts("Cache hit (veritabanı bazında)",
          [("100 * sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[RATE])) / clamp_min(sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[RATE]) + rate(pg_stat_database_blks_read{@T, @D}[RATE])), 0.001)",
            "{{host}} {{datname}}")], unit="percent", w=8, maxv=100, th=steps(("red", None), ("green", 99)))
-    b.ts("Blok okuma/yazma süresi (track_io_timing)",
-         [("sum by (host) (rate(pg_stat_database_blk_read_time{@T, @D}[RATE]))", "{{host}} okuma ms/sn"),
-          ("sum by (host) (rate(pg_stat_database_blk_write_time{@T, @D}[RATE]))", "{{host}} yazma ms/sn")],
-         unit="ms", w=8, desc="track_io_timing = on gerekir. Sorguların I/O beklemesinde geçirdiği toplam süre.")
+    b.ts("I/O bekleme süresi (saniye / saniye)",
+         [("sum by (host) (rate(pg_stat_database_blk_read_time{@T, @D}[RATE])) / 1000", "{{host}} okuma"),
+          ("sum by (host) (rate(pg_stat_database_blk_write_time{@T, @D}[RATE])) / 1000", "{{host}} yazma")],
+         w=8, th=steps(("green", None), ("orange", 1), ("red", 4)),
+         desc="Tüm sorguların her saniyede blok okuma/yazma beklemesinde geçirdiği toplam süre. "
+              "1 = o saniye boyunca toplamda bir oturum sürekli diski bekledi; 4 = dört oturum. "
+              "track_io_timing = on gerekir (kapalıysa panel boş kalır).")
     b.ts("Checkpoint / dk",
          [("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_timed_total{@T}[RATE]) or rate(pg_stat_checkpointer_num_timed_total{@T}[RATE]))", "{{host}} zamanlı"),
           ("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_req_total{@T}[RATE]) or rate(pg_stat_checkpointer_num_requested_total{@T}[RATE]))", "{{host}} zorunlu (WAL)")],
@@ -612,7 +630,9 @@ def postgresql():
          unit="s", w=8, th=steps(("green", None), ("orange", 30), ("red", 300)))
     b.ts("WAL farkı (primary → replika, bayt)",
          [("pg_stat_replication_pg_wal_lsn_diff{@T}", "{{host}} → {{application_name}} {{client_addr}}")],
-         unit="bytes", w=8)
+         unit="bytes", w=8,
+         desc="Primary'nin ürettiği ama replikanın henüz uygulamadığı WAL miktarı. Sadece primary'de dolar (pg_stat_replication); "
+              "her çizgi bir replika. Saniye cinsinden gecikme soldaki panelde (replikada ölçülür).")
     b.table("Replication slot'lar",
             [("max by (host, slot_name) (pg_replication_slot_slot_is_active{@T})", "Durum"),
              ("max by (host, slot_name) (pg_replication_slot_safe_wal_size_bytes{@T})", "safe_wal_size")],
@@ -621,11 +641,7 @@ def postgresql():
                   "safe_wal_size": {"unit": "bytes", "th": steps(("red", None), ("orange", 1073741824), ("green", 10737418240))}},
             desc="PASİF slot WAL'ı silinmekten alıkoyar ve diski doldurabilir. Kullanılmayan slot: SELECT pg_drop_replication_slot('ad'). "
                  "safe_wal_size sadece max_slot_wal_keep_size tanımlıysa dolar.")
-    b.ts("Slot'un güvenle tutabileceği WAL (safe_wal_size)",
-         [("pg_replication_slot_safe_wal_size_bytes{@T}", "{{host}} {{slot_name}}")], unit="bytes", w=12,
-         th=steps(("red", None), ("green", 1073741824)),
-         desc="max_slot_wal_keep_size tanımlıysa anlamlıdır; sıfıra yaklaşan slot geçersiz kalmak üzere.")
-    b.ts("WAL boyutu", [("pg_wal_size_bytes{@T}", "{{host}}")], unit="bytes", w=12,
+    b.ts("WAL boyutu", [("pg_wal_size_bytes{@T}", "{{host}}")], unit="bytes", w=24, h=7,
          desc="pg_wal dizininin boyutu (wal collector). Sürekli büyüme: arşivleme veya slot sorunu.")
 
     b.row("Vacuum, Bloat, Kilitler")
@@ -663,7 +679,10 @@ def postgresql():
     b.ts("Wraparound: datfrozenxid yaşı",
          [("pg_database_wraparound_age_datfrozenxid_seconds{@T, @D}", "{{host}} {{datname}}")], w=12,
          th=steps(("green", None), ("orange", 1000000000), ("red", 1500000000)),
-         desc="database_wraparound collector'ı gerekir. 2 milyara yaklaşırsa veritabanı yazmayı durdurur.")
+         desc="Veritabanlarındaki en eski dondurulmamış XID'in yaşı (eğilim için; anlık değer Veritabanları tablosunda). "
+              "autovacuum_freeze_max_age (varsayılan 200 milyon) aşılınca zorunlu anti-wraparound vacuum başlar; bu normaldir. "
+              "Yaş bunun çok üstünde büyümeye devam ediyorsa vacuum yetişemiyor: uzun transaction, pasif slot veya prepared transaction arayın. "
+              "~2,1 milyarda veritabanı yazmayı durdurur. database_wraparound collector'ı gerekir.")
 
     b.row("Sorgular (pg_stat_statements collector)")
     b.ts("En çok zaman harcayan 10 sorgu (sn/sn)",
@@ -683,7 +702,8 @@ def postgresql():
     haproxy_rows(b)
     os_rows(b)
     service_rows(b, "postgres.*|postgresql.*|patroni.*|pgbouncer.*", "postgres.*|patroni.*|pgbouncer.*",
-                 "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı. Ani artış bağlantı fırtınasıdır.")
+                 "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı + ~10 arka plan süreci "
+                 "(checkpointer, walwriter, autovacuum, WAL sender…). Ani artış bağlantı fırtınasıdır.")
     return b
 
 
