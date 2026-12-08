@@ -498,25 +498,53 @@ def postgresql():
               {"@D": 'datname=~"$database"'})
     b.chain("pg_up", 'pg_stat_database_numbackends{job=~"$job", cluster=~"$cluster", instance=~"$instance"}', "datname", default_job="postgres")
 
-    b.row("Genel Durum")
-    b.stat("Durum", "pg_up{@T}", w=3, legend="{{host}}", mappings=UP_MAP, th=TH_UP, graph=False)
-    b.stat("Rol", "max by (host) (pg_replication_is_replica{@T})", w=3, legend="{{host}}",
-           mappings=vmap({0: ("PRIMARY", "green"), 1: ("REPLICA", "blue")}), th=steps(("blue", None)), graph=False)
-    b.stat("Uptime", "time() - pg_postmaster_start_time_seconds{@T}", unit="s", w=3, legend="{{host}}",
-           th=steps(("red", None), ("orange", 300), ("green", 3600)), graph=False)
-    b.stat("Bağlantı kullanımı",
-           "100 * sum by (host) (pg_stat_database_numbackends{@T}) / max by (host) (pg_settings_max_connections{@T})",
-           unit="percent", w=3, legend="{{host}}", th=TH_PCT)
-    b.stat("TPS", "sum by (host) (rate(pg_stat_database_xact_commit{@T, @D}[RATE]) + rate(pg_stat_database_xact_rollback{@T, @D}[RATE]))",
-           unit="ops", w=3, legend="{{host}}", color_mode="value")
-    b.stat("Cache hit",
-           "100 * sum by (host) (rate(pg_stat_database_blks_hit{@T, @D}[RATE])) / clamp_min(sum by (host) (rate(pg_stat_database_blks_hit{@T, @D}[RATE]) + rate(pg_stat_database_blks_read{@T, @D}[RATE])), 0.001)",
-           unit="percent", w=3, decimals=2, legend="{{host}}", th=steps(("red", None), ("orange", 95), ("green", 99)))
-    b.stat("En uzun transaction", "max by (host) (pg_stat_activity_max_tx_duration{@T, @D})", unit="s", w=3,
-           legend="{{host}}", th=steps(("green", None), ("orange", 300), ("red", 1800)),
-           desc="Uzun açık transaction vacuum'u engeller ve bloat üretir.")
-    b.stat("Replika gecikmesi", "max by (host) (pg_replication_lag_seconds{@T} or pg_replication_lag{@T})", unit="s", w=3,
-           legend="{{host}}", th=steps(("green", None), ("orange", 30), ("red", 300)))
+    b.row("Genel Durum — instance başına tek satır")
+    I = "max by (host, instance) "
+    S = "sum by (host, instance) "
+    b.table("Instance durumu",
+            [(I + "(pg_up{@T})", "Durum"),
+             (I + "(pg_replication_is_replica{@T})", "Rol"),
+             (I + "(time() - pg_postmaster_start_time_seconds{@T})", "Uptime"),
+             ("100 * " + S + "(pg_stat_database_numbackends{@T}) / " + I + "(pg_settings_max_connections{@T})", "Bağlantı %"),
+             (S + '(pg_stat_activity_count{@T, @D, state="active"})', "Aktif sorgu"),
+             (S + '(pg_stat_activity_count{@T, @D, state=~"idle in transaction.*"})', "Idle in tx"),
+             (S + "(rate(pg_stat_database_xact_commit{@T, @D}[5m]) + rate(pg_stat_database_xact_rollback{@T, @D}[5m]))", "TPS"),
+             ("100 * " + S + "(rate(pg_stat_database_blks_hit{@T, @D}[5m])) / clamp_min(" + S + "(rate(pg_stat_database_blks_hit{@T, @D}[5m]) + rate(pg_stat_database_blks_read{@T, @D}[5m])), 0.001)", "Cache hit %"),
+             (I + "(pg_stat_activity_max_tx_duration{@T, @D})", "En uzun transaction"),
+             (I + "(pg_replication_lag_seconds{@T} or pg_replication_lag{@T})", "Replika gecikmesi")],
+            ["host", "instance"], h=8, sort=("Durum", False),
+            cols={"Durum": {"map": UP_MAP, "th": TH_UP},
+                  "Rol": {"map": vmap({0: ("PRIMARY", "green"), 1: ("REPLICA", "blue")}), "th": steps(("blue", None))},
+                  "Uptime": {"unit": "s", "th": steps(("red", None), ("orange", 3600), ("green", 86400))},
+                  "Bağlantı %": {"unit": "percent", "decimals": 0, "th": TH_PCT},
+                  "Aktif sorgu": {"decimals": 0, "th": steps(("green", None), ("orange", 20), ("red", 50))},
+                  "Idle in tx": {"decimals": 0, "th": steps(("green", None), ("orange", 5), ("red", 20))},
+                  "TPS": {"unit": "ops", "decimals": 0},
+                  "Cache hit %": {"unit": "percent", "decimals": 2, "th": steps(("red", None), ("orange", 95), ("green", 99))},
+                  "En uzun transaction": {"unit": "s", "th": steps(("green", None), ("orange", 300), ("red", 1800))},
+                  "Replika gecikmesi": {"unit": "s", "th": steps(("green", None), ("orange", 30), ("red", 300))}},
+            desc="Her instance tek satır; kaç node seçilirse seçilsin okunur kalır. DOWN olan en üstte. "
+                 "Idle in tx: transaction açıp bekleyen oturum; kilit tutar ve vacuum'u engeller. "
+                 "En uzun transaction 30 dk'yı aşarsa bloat birikir. Replika gecikmesi sadece replikalarda dolar.")
+
+    b.table("Veritabanları",
+            [("max by (host, datname) (pg_database_size_bytes{@T, @D})", "Boyut"),
+             ("sum by (host, datname) (pg_stat_database_numbackends{@T, @D})", "Bağlantı"),
+             ("sum by (host, datname) (rate(pg_stat_database_xact_commit{@T, @D}[5m]) + rate(pg_stat_database_xact_rollback{@T, @D}[5m]))", "TPS"),
+             ("100 * sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[5m])) / clamp_min(sum by (host, datname) (rate(pg_stat_database_blks_hit{@T, @D}[5m]) + rate(pg_stat_database_blks_read{@T, @D}[5m])), 0.001)", "Cache hit %"),
+             ("sum by (host, datname) (increase(pg_stat_database_deadlocks{@T, @D}[24h]))", "Deadlock (24 sa)"),
+             ("sum by (host, datname) (increase(pg_stat_database_temp_bytes{@T, @D}[24h]))", "Temp dosya (24 sa)"),
+             ("max by (host, datname) (pg_database_wraparound_age_datfrozenxid_seconds{@T, @D})", "XID yaşı")],
+            ["host", "datname"], h=9, sort=("Boyut", True),
+            cols={"Boyut": {"unit": "bytes"},
+                  "TPS": {"unit": "ops", "decimals": 1},
+                  "Cache hit %": {"unit": "percent", "decimals": 2, "th": steps(("red", None), ("orange", 95), ("green", 99))},
+                  "Deadlock (24 sa)": {"decimals": 0, "th": TH_ZERO_BAD},
+                  "Temp dosya (24 sa)": {"unit": "bytes", "th": steps(("green", None), ("orange", 1073741824), ("red", 10737418240))},
+                  "XID yaşı": {"unit": "short", "th": steps(("green", None), ("orange", 1000000000), ("red", 1500000000))}},
+            desc="Her satır bir host + veritabanı. Temp dosya: work_mem'e sığmayıp diske taşan sort/hash hacmi. "
+                 "XID yaşı (database_wraparound collector'ı gerekir) ~2,1 milyara ulaşırsa veritabanı yazmayı durdurur; "
+                 "1,5 milyar üzeri acil VACUUM FREEZE işaretidir.")
 
     b.row("Konfigürasyon (pg_settings)")
     b.table("Önemli ayarlar (instance bazında)",
@@ -567,14 +595,16 @@ def postgresql():
           ("sum by (host) (rate(pg_stat_database_blk_write_time{@T, @D}[RATE]))", "{{host}} yazma ms/sn")],
          unit="ms", w=8, desc="track_io_timing = on gerekir. Sorguların I/O beklemesinde geçirdiği toplam süre.")
     b.ts("Checkpoint / dk",
-         [("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_timed_total{@T}[RATE]))", "{{host}} zamanlı"),
-          ("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_req_total{@T}[RATE]))", "{{host}} zorunlu (WAL)")],
-         w=8, desc="'zorunlu' yüksekse max_wal_size küçük. PG17+ için sayaçlar pg_stat_checkpointer'a taşındı.")
+         [("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_timed_total{@T}[RATE]) or rate(pg_stat_checkpointer_num_timed_total{@T}[RATE]))", "{{host}} zamanlı"),
+          ("60 * sum by (host) (rate(pg_stat_bgwriter_checkpoints_req_total{@T}[RATE]) or rate(pg_stat_checkpointer_num_requested_total{@T}[RATE]))", "{{host}} zorunlu (WAL)")],
+         w=8, desc="'zorunlu' yüksekse max_wal_size küçük. PG15-16'da pg_stat_bgwriter, PG17+ (PG18 dahil) pg_stat_checkpointer'dan okunur; "
+                   "ikisi de desteklenir.")
     b.ts("Buffer yazanlar",
-         [("sum by (host) (rate(pg_stat_bgwriter_buffers_checkpoint_total{@T}[RATE]))", "{{host}} checkpointer"),
+         [("sum by (host) (rate(pg_stat_bgwriter_buffers_checkpoint_total{@T}[RATE]) or rate(pg_stat_checkpointer_buffers_written_total{@T}[RATE]))", "{{host}} checkpointer"),
           ("sum by (host) (rate(pg_stat_bgwriter_buffers_clean_total{@T}[RATE]))", "{{host}} bgwriter"),
           ("sum by (host) (rate(pg_stat_bgwriter_buffers_backend_total{@T}[RATE]))", "{{host}} backend")],
-         unit="ops", w=12, desc="Backend'ler buffer yazmak zorunda kalıyorsa (backend yüksek) bgwriter/shared_buffers yetersiz.")
+         unit="ops", w=12, desc="Backend'ler buffer yazmak zorunda kalıyorsa (backend yüksek) bgwriter/shared_buffers yetersiz. "
+                               "PG17+ backend sayacı pg_stat_io'ya taşındığı için o sürümlerde 'backend' serisi boş kalır.")
     b.ts("Veritabanı boyutu", [("pg_database_size_bytes{@T, @D}", "{{host}} {{datname}}")], unit="bytes", w=12)
 
     b.row("Replikasyon ve WAL")
@@ -583,9 +613,14 @@ def postgresql():
     b.ts("WAL farkı (primary → replika, bayt)",
          [("pg_stat_replication_pg_wal_lsn_diff{@T}", "{{host}} → {{application_name}} {{client_addr}}")],
          unit="bytes", w=8)
-    b.stat("Replication slot", "pg_replication_slot_slot_is_active{@T}", w=8, h=8, legend="{{host}} {{slot_name}}",
-           mappings=ACTIVE_MAP, th=TH_UP, graph=False,
-           desc="PASİF slot WAL'ı silinmekten alıkoyar ve diski doldurabilir.")
+    b.table("Replication slot'lar",
+            [("max by (host, slot_name) (pg_replication_slot_slot_is_active{@T})", "Durum"),
+             ("max by (host, slot_name) (pg_replication_slot_safe_wal_size_bytes{@T})", "safe_wal_size")],
+            ["host", "slot_name"], w=8, h=8, sort=("Durum", False),
+            cols={"Durum": {"map": ACTIVE_MAP, "th": TH_UP},
+                  "safe_wal_size": {"unit": "bytes", "th": steps(("red", None), ("orange", 1073741824), ("green", 10737418240))}},
+            desc="PASİF slot WAL'ı silinmekten alıkoyar ve diski doldurabilir. Kullanılmayan slot: SELECT pg_drop_replication_slot('ad'). "
+                 "safe_wal_size sadece max_slot_wal_keep_size tanımlıysa dolar.")
     b.ts("Slot'un güvenle tutabileceği WAL (safe_wal_size)",
          [("pg_replication_slot_safe_wal_size_bytes{@T}", "{{host}} {{slot_name}}")], unit="bytes", w=12,
          th=steps(("red", None), ("green", 1073741824)),
@@ -594,36 +629,55 @@ def postgresql():
          desc="pg_wal dizininin boyutu (wal collector). Sürekli büyüme: arşivleme veya slot sorunu.")
 
     b.row("Vacuum, Bloat, Kilitler")
-    b.bars("En çok dead tuple içeren 10 tablo", "topk(10, pg_stat_user_tables_n_dead_tup{@T, @D})",
-           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", w=8,
-           th=steps(("green", None), ("orange", 100000), ("red", 1000000)),
-           desc="Tüm veritabanlarını görmek için exporter --auto-discover-databases ile çalışmalı.")
-    b.bars("Dead tuple oranı - Top 10 (%)",
-           "topk(10, (100 * pg_stat_user_tables_n_dead_tup{@T, @D} / clamp_min(pg_stat_user_tables_n_live_tup{@T, @D} + pg_stat_user_tables_n_dead_tup{@T, @D}, 1)) and (pg_stat_user_tables_n_live_tup{@T, @D} > 10000))",
-           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="percent", w=8,
-           th=steps(("green", None), ("orange", 10), ("red", 20)))
-    b.bars("Index adayı: en çok seq scan yapan 10 tablo (satır/sn)",
-           "topk(10, rate(pg_stat_user_tables_seq_tup_read{@T, @D}[1h]))",
-           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="ops", w=8,
-           desc="Saniyede sıralı taramayla okunan satır. Büyük tablolarda yüksekse eksik index şüphesi.")
-    b.bars("En uzun süredir autovacuum görmeyen 10 tablo",
-           "topk(10, time() - pg_stat_user_tables_last_autovacuum{@T, @D} > 0)",
-           "{{host}} {{datname}}.{{schemaname}}.{{relname}}", unit="s", w=8,
-           th=steps(("green", None), ("orange", 86400), ("red", 604800)))
-    b.ts("Kilitler (moda göre)", [("sum by (host, mode) (pg_locks_count{@T, @D})", "{{host}} {{mode}}")], w=8,
+    U = "pg_stat_user_tables_%s{@T, @D}"
+    K = "host, datname, schemaname, relname"
+    DTOP = " and on (" + K + ") topk(25, " + U % "n_dead_tup" + ")"
+    b.table("Vacuum adayları: en çok dead tuple içeren 25 tablo",
+            [("max by (" + K + ") (" + U % "n_dead_tup" + ")" + DTOP, "Dead tuple"),
+             ("max by (" + K + ") (" + U % "n_live_tup" + ")" + DTOP, "Canlı satır"),
+             ("100 * max by (" + K + ") (" + U % "n_dead_tup" + " / clamp_min(" + U % "n_live_tup" + " + " + U % "n_dead_tup" + ", 1))" + DTOP, "Dead %"),
+             ("max by (" + K + ") (time() - (" + U % "last_autovacuum" + " > 0))" + DTOP, "Son autovacuum"),
+             ("max by (" + K + ") (time() - (" + U % "last_autoanalyze" + " > 0))" + DTOP, "Son autoanalyze")],
+            ["host", "datname", "schemaname", "relname"], w=24, h=10, sort=("Dead tuple", True),
+            cols={"Dead tuple": {"unit": "short", "th": steps(("green", None), ("orange", 100000), ("red", 1000000))},
+                  "Canlı satır": {"unit": "short"},
+                  "Dead %": {"unit": "percent", "decimals": 1, "th": steps(("green", None), ("orange", 10), ("red", 20))},
+                  "Son autovacuum": {"unit": "s", "th": steps(("green", None), ("orange", 86400), ("red", 604800))},
+                  "Son autoanalyze": {"unit": "s", "th": steps(("green", None), ("orange", 86400), ("red", 604800))}},
+            desc="Dead % yüksek ve son autovacuum eskiyse autovacuum bu tabloya yetişemiyor: tablo bazında "
+                 "autovacuum_vacuum_scale_factor düşürülebilir. Boş 'Son autovacuum' = hiç autovacuum görmemiş. "
+                 "Tüm veritabanlarını görmek için exporter --auto-discover-databases ile çalışmalı.")
+    STOP = " and on (" + K + ") topk(25, rate(" + U % "seq_tup_read" + "[1h]))"
+    b.table("Index adayları: en çok sıralı tarama yapan 25 tablo (son 1 saat)",
+            [("max by (" + K + ") (rate(" + U % "seq_tup_read" + "[1h]))" + STOP, "Seq okunan satır/sn"),
+             ("max by (" + K + ") (rate(" + U % "seq_scan" + "[1h]))" + STOP, "Seq scan/sn"),
+             ("max by (" + K + ") (rate(" + U % "idx_scan" + "[1h]))" + STOP, "Index scan/sn"),
+             ("max by (" + K + ") (" + U % "n_live_tup" + ")" + STOP, "Canlı satır")],
+            ["host", "datname", "schemaname", "relname"], w=24, h=10, sort=("Seq okunan satır/sn", True),
+            cols={"Seq okunan satır/sn": {"unit": "short", "decimals": 0},
+                  "Seq scan/sn": {"decimals": 2}, "Index scan/sn": {"decimals": 2}, "Canlı satır": {"unit": "short"}},
+            desc="Büyük tabloda seq okunan satır yüksek, index scan düşükse eksik index şüphesi. Küçük tablolarda seq scan normaldir. "
+                 "Sorguyu bulmak için pg_stat_statements'ta tabloyu kullanan sorgulara bakın.")
+    b.ts("Kilitler (moda göre)", [("sum by (host, mode) (pg_locks_count{@T, @D})", "{{host}} {{mode}}")], w=12,
          desc="AccessExclusiveLock artışı: DDL, VACUUM FULL, LOCK TABLE.")
     b.ts("Wraparound: datfrozenxid yaşı",
-         [("pg_database_wraparound_age_datfrozenxid_seconds{@T, @D}", "{{host}} {{datname}}")], w=8,
+         [("pg_database_wraparound_age_datfrozenxid_seconds{@T, @D}", "{{host}} {{datname}}")], w=12,
          th=steps(("green", None), ("orange", 1000000000), ("red", 1500000000)),
          desc="database_wraparound collector'ı gerekir. 2 milyara yaklaşırsa veritabanı yazmayı durdurur.")
 
     b.row("Sorgular (pg_stat_statements collector)")
     b.ts("En çok zaman harcayan 10 sorgu (sn/sn)",
-         [("topk(10, sum by (host, queryid) (rate(pg_stat_statements_seconds_total{@T, @D}[RATE])))", "{{host}} queryid={{queryid}}")],
-         unit="s", w=12, desc="postgres_exporter --collector.stat_statements gerekir. queryid ile pg_stat_statements'ta sorgu metnine bakın.")
+         [("sum by (host, queryid) (rate(pg_stat_statements_seconds_total{@T, @D}[RATE]))"
+           " and on (host, queryid) topk(10, sum by (host, queryid) (increase(pg_stat_statements_seconds_total{@T, @D}[$__range] @ end())))",
+           "{{host}} queryid={{queryid}}")],
+         unit="s", w=12, desc="Seçili zaman aralığının tamamında en çok zaman harcayan 10 sorgu; liste aralık boyunca sabit kalır. "
+                              "postgres_exporter --collector.stat_statements gerekir. queryid ile pg_stat_statements'ta sorgu metnine bakın. "
+                              "(Prometheus 2.33+ gerekir: @ end())")
     b.ts("En çok çalışan 10 sorgu (çağrı/sn)",
-         [("topk(10, sum by (host, queryid) (rate(pg_stat_statements_calls_total{@T, @D}[RATE])))", "{{host}} queryid={{queryid}}")],
-         unit="ops", w=12)
+         [("sum by (host, queryid) (rate(pg_stat_statements_calls_total{@T, @D}[RATE]))"
+           " and on (host, queryid) topk(10, sum by (host, queryid) (increase(pg_stat_statements_calls_total{@T, @D}[$__range] @ end())))",
+           "{{host}} queryid={{queryid}}")],
+         unit="ops", w=12, desc="Seçili aralıkta en çok çağrılan 10 sorgu; liste aralık boyunca sabit kalır.")
 
     patroni_rows(b)
     haproxy_rows(b)
