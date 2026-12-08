@@ -394,10 +394,6 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
             desc="Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; "
                  "aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.")
     first_sd = len(b.panels)
-    b.timeline("Servis durumu zaman çizelgesi", ACTIVE, "{{host}} · {{name}}", h=10,
-               mappings=vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), th=TH_UP,
-               desc="Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. "
-                    "Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.")
     b.table("Servis tablosu",
             [(ACTIVE, "Durum"),
              ("time() - " + START, "Çalışma süresi"),
@@ -415,6 +411,16 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
                                                                sd("node_systemd_unit_state", 'state="failed"')), "Durum")],
             ["host", "name"], w=8, h=9, cols={"Durum": {"map": vmap({1: ("FAILED", "red")}), "th": steps(("red", None))}},
             desc="Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.")
+    # Kesinti görünümü: sadece DB servisleri (exporter'lar kapsam tablosunda) ve sadece
+    # seçili aralıkta en az bir kez duran servisler. Hep yeşil yüzlerce satır yerine sorun olan satırlar.
+    UDB = 'name=~"' + unit_re + '"'
+    ACTIVE_DB = "max by (host, name) (%s or %s)" % (sd("systemd_unit_state", UDB + ', state="active"'),
+                                                    sd("node_systemd_unit_state", UDB + ', state="active"'))
+    b.timeline("Servis kesintileri — seçili aralıkta en az bir kez duran veritabanı servisleri",
+               ACTIVE_DB + " and on (host, name) (min_over_time((" + ACTIVE_DB + ")[$__range:1m] @ end()) == 0)",
+               "{{host}} · {{name}}", h=6,
+               mappings=vmap({0: ("DURDU", "red"), 1: ("ÇALIŞIYOR", "green")}), th=TH_UP)
+    outage = b.panels[-1]
     b.ts("Servis restart'ları", [(restarts("$__rate_interval"), "{{host}} {{name}}")],
          w=12, h=7, bars=True, th=TH_ZERO_BAD)
     b.ts("Servis çalışma süresi (düşüş = restart)", [("time() - " + START, "{{host}} {{name}}")],
@@ -422,6 +428,10 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
 
     for pnl in b.panels[first_sd:]:
         pnl["fieldConfig"]["defaults"]["noValue"] = "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
+    outage["fieldConfig"]["defaults"]["noValue"] = "Seçili aralıkta kesinti yok (Servis tablosu boşsa: systemd verisi yok)"
+    outage["description"] = ("Sadece seçili zaman aralığında en az bir kez duran veritabanı servisleri listelenir; "
+                             "boş panel = kesinti yok. Kırmızı bölüm servisin çalışmadığı aralık, üzerine gelince başlangıç ve bitiş görünür. "
+                             "Tüm servislerin anlık durumu Servis tablosunda. (Prometheus 2.33+ gerekir: @ end())")
 
     P = '{@H, groupname=~"' + proc_re + '"}'
     b.row("Süreçler — process exporter")

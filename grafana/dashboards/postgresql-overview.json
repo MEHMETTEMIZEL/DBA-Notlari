@@ -7145,98 +7145,10 @@
       }
     },
     {
-      "type": "state-timeline",
-      "title": "Servis durumu zaman çizelgesi",
-      "description": "Her satır bir servis. Kırmızı bölüm = servisin çalışmadığı aralık. Üzerine gelerek başlangıç ve bitiş zamanını görün. Veri yoksa: üstteki Exporter kapsamı tablosunda o host için 'systemd' satırı var mı bakın.",
-      "id": 63,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 212
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*|.*exporter.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")))",
-          "legendFormat": "{{host}} · {{name}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "DURDU",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "ÇALIŞIYOR",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 0,
-            "spanNulls": false
-          },
-          "noValue": "systemd verisi yok — üstteki Exporter kapsamı tablosuna bakın"
-        },
-        "overrides": []
-      },
-      "options": {
-        "showValue": "never",
-        "mergeValues": true,
-        "alignValue": "center",
-        "rowHeight": 0.85,
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      }
-    },
-    {
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 64,
+      "id": 63,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7245,7 +7157,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 222
+        "y": 212
       },
       "targets": [
         {
@@ -7581,7 +7493,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 65,
+      "id": 64,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7590,7 +7502,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 222
+        "y": 212
       },
       "targets": [
         {
@@ -7704,6 +7616,94 @@
       }
     },
     {
+      "type": "state-timeline",
+      "title": "Servis kesintileri — seçili aralıkta en az bir kez duran veritabanı servisleri",
+      "description": "Sadece seçili zaman aralığında en az bir kez duran veritabanı servisleri listelenir; boş panel = kesinti yok. Kırmızı bölüm servisin çalışmadığı aralık, üzerine gelince başlangıç ve bitiş görünür. Tüm servislerin anlık durumu Servis tablosunda. (Prometheus 2.33+ gerekir: @ end())",
+      "id": 65,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 221
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\"))) and on (host, name) (min_over_time((max by (host, name) ((label_replace(systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\")) or (label_replace(node_systemd_unit_state{host=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"host\", \"([^:]+).*\") or label_replace(node_systemd_unit_state{instance=~\"($host)(:[0-9]+)?\", name=~\"postgres.*|postgresql.*|patroni.*|pgbouncer.*\", state=\"active\"}, \"host\", \"$1\", \"instance\", \"([^:]+).*\"))))[$__range:1m] @ end()) == 0)",
+          "legendFormat": "{{host}} · {{name}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DURDU",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ÇALIŞIYOR",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "noValue": "Seçili aralıkta kesinti yok (Servis tablosu boşsa: systemd verisi yok)"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
@@ -7716,7 +7716,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 231
+        "y": 227
       },
       "targets": [
         {
@@ -7802,7 +7802,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 231
+        "y": 227
       },
       "targets": [
         {
@@ -7881,7 +7881,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 238
+        "y": 234
       }
     },
     {
@@ -7897,7 +7897,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 239
+        "y": 235
       },
       "targets": [
         {
@@ -7978,7 +7978,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 239
+        "y": 235
       },
       "targets": [
         {
@@ -8059,7 +8059,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 239
+        "y": 235
       },
       "targets": [
         {
@@ -8151,7 +8151,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 247
+        "y": 243
       },
       "targets": [
         {
@@ -8243,7 +8243,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 247
+        "y": 243
       },
       "targets": [
         {
@@ -8328,7 +8328,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 247
+        "y": 243
       },
       "targets": [
         {
