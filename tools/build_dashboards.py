@@ -454,49 +454,31 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
          unit="s", w=8)
 
 
-HAPROXY_STATE_MAP = vmap({3: ("AKTİF — trafik alıyor", "green"),
-                          2: ("BEKLEMEDE — health check'e göre devre dışı", "blue"),
-                          6: ("BAKIMDA (MAINT)", "orange"),
-                          0: ("KESİNTİ — backend'de aktif sunucu yok", "red"),
-                          4: ("KESİNTİ — backend'de aktif sunucu yok", "red")})
+HAPROXY_SHORT_MAP = vmap({3: ("AKTİF", "green"), 2: ("BEKLEMEDE", "blue"), 6: ("BAKIMDA", "orange"),
+                          0: ("KESİNTİ", "red"), 4: ("KESİNTİ", "red")})
 
 
 def haproxy_rows(b):
     # Yeni (proxy label'lı) ve eski (backend/frontend label'lı) HAProxy metriklerini tek proxy label'ında birleştirir.
     PX = lambda m, lbl: ('max by (host, proxy) (%s{@HA, proxy!=""} or label_replace(%s{@HA}, "proxy", "$1", "%s", "(.+)"))' % (m, m, lbl))
-    SV = lambda m, extra="": ('max by (host, proxy, server) (%s{@HA, proxy!=""%s} or label_replace(%s{@HA%s}, "proxy", "$1", "backend", "(.+)"))'
+    SV = lambda m, extra="": ('max by (cluster, host, proxy, server) (%s{@HA, proxy!=""%s} or label_replace(%s{@HA%s}, "proxy", "$1", "backend", "(.+)"))'
                               % (m, extra, m, extra))
     UP = "(" + SV("haproxy_server_status", ', state="UP"') + " or " + SV("haproxy_server_up") + ")"
     MAINT = "(" + SV("haproxy_server_status", ', state="MAINT"') + " or " + UP + " * 0)"
     # durum kodu = sunucu UP (1) + backend'de en az bir UP sunucu var (2) + bakımda (4)
-    STATE = UP + " + on (host, proxy) group_left () (2 * max by (host, proxy) " + UP + ") + 4 * " + MAINT
+    STATE = UP + " + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) " + UP + ") + 4 * " + MAINT
 
     b.row("HAProxy (cluster bazında, role=\"haproxy\")")
-    # 1) Anlık eşleme matrisi: satır = backend, sütun = DB sunucusu. Birden fazla HAProxy varsa en kötü durum (min).
-    short = vmap({3: ("AKTİF", "green"), 2: ("BEKLEMEDE", "blue"), 6: ("BAKIMDA", "orange"),
-                  0: ("KESİNTİ", "red"), 4: ("KESİNTİ", "red")})
-    b.panels.append({
-        "type": "table", "title": "Trafik hangi DB node'una gidiyor? (şu an)", "id": b._nid(), "datasource": DS,
-        "description": "Satır = HAProxy backend'i (uygulamanın bağlandığı port), sütun = DB sunucusu. "
-                       "AKTİF (yeşil): trafik bu sunucuya gidiyor. BEKLEMEDE (mavi): bu backend için seçilmemiş; "
-                       "örneğin master backend'inde replikalar Patroni health check'ini (/primary) geçmediği için normalde mavidir. "
-                       "BAKIMDA (turuncu): HAProxy'de MAINT. KESİNTİ (kırmızı): backend'de hiç aktif sunucu yok, o porta bağlanan uygulama DB'ye ulaşamaz. "
-                       "replicas_sync satırı sürekli kırmızıysa senkron replika yok (Patroni synchronous_mode kapalı veya sync standby düşmüş). "
-                       "Birden fazla HAProxy varsa hücre en kötü durumu gösterir.",
-        "gridPos": b._place(12, 8),
-        "targets": b._targets(["min by (proxy, server) (" + STATE + ")"], instant=True, fmt="table"),
-        "transformations": [
-            {"id": "groupingToMatrix", "options": {"rowField": "proxy", "columnField": "server",
-                                                   "valueField": "Value", "emptyValue": "null"}},
-            {"id": "organize", "options": {"renameByName": {"proxy\server": "Backend ↓  /  Sunucu →"}}}],
-        "fieldConfig": {"defaults": {"mappings": short, "thresholds": steps(("red", None), ("blue", 2), ("green", 3), ("orange", 5)),
-                                     "color": {"mode": "thresholds"}, "noValue": "-",
-                                     "custom": {"align": "center", "cellOptions": {"type": "color-background", "mode": "basic"}}},
-                        "overrides": [{"matcher": {"id": "byName", "options": "Backend ↓  /  Sunucu →"},
-                                       "properties": [{"id": "custom.cellOptions", "value": {"type": "auto"}},
-                                                      {"id": "custom.align", "value": "left"}]}]},
-        "options": {"showHeader": True, "cellHeight": "md", "footer": {"show": False}},
-    })
+    # 1) Şu an: her backend'de trafiği alan sunucu(lar). BEKLEMEDE satırlar gizli; KESİNTİ/BAKIMDA görünür.
+    G = "cluster, proxy, server"
+    CUR = "min by (" + G + ") (" + STATE + ")"
+    b.table("Trafik alan sunucular (şu an)",
+            [(CUR + " != 2", "Durum")], ["cluster", "proxy", "server"], w=12, h=8, sort=("Durum", False),
+            cols={"Durum": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5))}},
+            desc="Her backend (proxy) için şu an trafiği alan DB sunucusu. master satırındaki sunucu = şu anki primary. "
+                 "Health check'i geçmeyen (beklemedeki) sunucular gösterilmez. KESİNTİ (kırmızı, en üstte): backend'de hiç aktif sunucu yok, "
+                 "o porta bağlanan uygulama DB'ye ulaşamaz. replicas_sync sürekli KESİNTİ ise senkron replika yok "
+                 "(Patroni synchronous_mode kapalı veya sync standby düşmüş). Birden fazla HAProxy varsa en kötü durum gösterilir.")
     b.table("Backend'ler",
             [(PX("haproxy_backend_active_servers", "backend"), "Aktif sunucu"),
              (PX("haproxy_backend_backup_servers", "backend"), "Yedek sunucu"),
@@ -513,15 +495,25 @@ def haproxy_rows(b):
             cols={"Doluluk %": {"unit": "percent", "decimals": 0, "th": TH_PCT}},
             desc="Frontend'in maxconn'a göre doluluğu. %100'e ulaşınca yeni bağlantılar kuyrukta bekler veya reddedilir; "
                  "DB'ye hiç ulaşmayan bağlantı hataları buradan çıkar.")
-    b.timeline("Durum değişiklikleri — failover / switchover geçmişi", STATE + " and on (host, proxy, server) "
-               "(changes((" + STATE + ")[$__range:1m] @ end()) > 0)",
-               "{{proxy}} → {{server}}  ({{host}})", w=24, h=6, mappings=HAPROXY_STATE_MAP,
-               th=steps(("red", None), ("blue", 2), ("green", 3), ("orange", 5)),
-               desc="Sadece seçili zaman aralığında durumu değişen backend/sunucu satırları listelenir; boş panel = değişiklik yok. "
-                    "master satırında yeşilin bir sunucudan diğerine geçtiği an failover/switchover anıdır. (Prometheus 2.33+ gerekir: @ end())")
-    b.panels[-1]["fieldConfig"]["defaults"]["noValue"] = "Seçili aralıkta failover / durum değişikliği yok"
+    # 2) Geçmiş: seçili aralıkta trafiği el değiştiren backend'ler ve şu an devralan sunucu
+    CH = "max by (cluster, proxy) (changes((" + STATE + ")[$__range:1m]))"
+    LAST = "max by (cluster, proxy) (max_over_time((timestamp(changes((" + STATE + ")[2m:1m]) > 0))[$__range:1m]))"
+    F = "((" + CUR + " != 2) and on (cluster, proxy) (" + CH + " > 0))"
+    b.table("Failover / switchover geçmişi — seçili aralıkta trafiği el değiştiren backend'ler",
+            [(F, "Şu an"),
+             (F + " * 0 + on (cluster, proxy) group_left () " + CH, "Değişim sayısı"),
+             (F + " * 0 + on (cluster, proxy) group_left () (time() - " + LAST + ")", "Son değişim")],
+            ["cluster", "proxy", "server"], w=24, h=7, sort=("Son değişim", False),
+            cols={"Şu an": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5))},
+                  "Değişim sayısı": {"decimals": 0},
+                  "Son değişim": {"unit": "s", "decimals": 0}},
+            desc="Seçili zaman aralığında health check durumu değişen backend'ler; her satırda o backend'i ŞU AN devralmış sunucu. "
+                 "master satırı = failover/switchover: server sütunu yeni primary, 'Son değişim' ne kadar önce olduğu. "
+                 "Değişim sayısı bir backend'deki tüm sunucuların durum değişimlerini sayar (tek switchover ≈ 2). "
+                 "Boş tablo = aralıkta değişiklik yok. En yeni olay en üstte.")
+    b.panels[-1]["fieldConfig"]["defaults"]["noValue"] = "Seçili aralıkta failover / switchover yok"
     b.ts("Sunucu başına aktif oturum",
-         [(SV("haproxy_server_current_sessions"), "{{proxy}} → {{server}} ({{host}})")],
+         [(SV("haproxy_server_current_sessions"), "{{cluster}} {{proxy}} → {{server}}")],
          w=12, desc="Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.")
     RX = lambda m: ('sum by (host, proxy) (rate(%s{@HA, proxy!=""}[RATE]) or label_replace(rate(%s{@HA}[RATE]), "proxy", "$1", "backend", "(.+)"))' % (m, m))
     b.ts("Bağlantı hataları ve yeniden denemeler",

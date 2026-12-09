@@ -4527,13 +4527,13 @@
     },
     {
       "type": "table",
-      "title": "Trafik hangi DB node'una gidiyor? (şu an)",
+      "title": "Trafik alan sunucular (şu an)",
+      "description": "Her backend (proxy) için şu an trafiği alan DB sunucusu. master satırındaki sunucu = şu anki primary. Health check'i geçmeyen (beklemedeki) sunucular gösterilmez. KESİNTİ (kırmızı, en üstte): backend'de hiç aktif sunucu yok, o porta bağlanan uygulama DB'ye ulaşamaz. replicas_sync sürekli KESİNTİ ise senkron replika yok (Patroni synchronous_mode kapalı veya sync standby düşmüş). Birden fazla HAProxy varsa en kötü durum gösterilir.",
       "id": 40,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Satır = HAProxy backend'i (uygulamanın bağlandığı port), sütun = DB sunucusu. AKTİF (yeşil): trafik bu sunucuya gidiyor. BEKLEMEDE (mavi): bu backend için seçilmemiş; örneğin master backend'inde replikalar Patroni health check'ini (/primary) geçmediği için normalde mavidir. BAKIMDA (turuncu): HAProxy'de MAINT. KESİNTİ (kırmızı): backend'de hiç aktif sunucu yok, o porta bağlanan uygulama DB'ye ulaşamaz. replicas_sync satırı sürekli kırmızıysa senkron replika yok (Patroni synchronous_mode kapalı veya sync standby düşmüş). Birden fazla HAProxy varsa hücre en kötü durumu gösterir.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -4546,7 +4546,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "min by (proxy, server) ((max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))",
+          "expr": "min by (cluster, proxy, server) ((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)) != 2",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -4556,87 +4556,51 @@
       ],
       "transformations": [
         {
-          "id": "groupingToMatrix",
+          "id": "filterFieldsByName",
           "options": {
-            "rowField": "proxy",
-            "columnField": "server",
-            "valueField": "Value",
-            "emptyValue": "null"
+            "include": {
+              "names": [
+                "cluster",
+                "proxy",
+                "server",
+                "Value"
+              ]
+            }
           }
         },
         {
           "id": "organize",
           "options": {
             "renameByName": {
-              "proxy\\server": "Backend ↓  /  Sunucu →"
+              "Value": "Durum"
+            },
+            "indexByName": {
+              "cluster": 0,
+              "proxy": 1,
+              "server": 2,
+              "Value": 3
             }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Durum",
+                "desc": false
+              }
+            ]
           }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "3": {
-                  "text": "AKTİF",
-                  "color": "green",
-                  "index": 0
-                },
-                "2": {
-                  "text": "BEKLEMEDE",
-                  "color": "blue",
-                  "index": 1
-                },
-                "6": {
-                  "text": "BAKIMDA",
-                  "color": "orange",
-                  "index": 2
-                },
-                "0": {
-                  "text": "KESİNTİ",
-                  "color": "red",
-                  "index": 3
-                },
-                "4": {
-                  "text": "KESİNTİ",
-                  "color": "red",
-                  "index": 4
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "blue",
-                "value": 2
-              },
-              {
-                "color": "green",
-                "value": 3
-              },
-              {
-                "color": "orange",
-                "value": 5
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          },
-          "noValue": "-",
           "custom": {
-            "align": "center",
+            "align": "auto",
+            "filterable": true,
             "cellOptions": {
-              "type": "color-background",
-              "mode": "basic"
+              "type": "auto"
             }
           }
         },
@@ -4644,18 +4608,76 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Backend ↓  /  Sunucu →"
+              "options": "Durum"
             },
             "properties": [
               {
-                "id": "custom.cellOptions",
+                "id": "thresholds",
                 "value": {
-                  "type": "auto"
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 3
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    }
+                  ]
                 }
               },
               {
-                "id": "custom.align",
-                "value": "left"
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "3": {
+                        "text": "AKTİF",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "2": {
+                        "text": "BEKLEMEDE",
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "6": {
+                        "text": "BAKIMDA",
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "0": {
+                        "text": "KESİNTİ",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "4": {
+                        "text": "KESİNTİ",
+                        "color": "red",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
               }
             ]
           }
@@ -4663,7 +4685,7 @@
       },
       "options": {
         "showHeader": true,
-        "cellHeight": "md",
+        "cellHeight": "sm",
         "footer": {
           "show": false
         }
@@ -5004,16 +5026,16 @@
       }
     },
     {
-      "type": "state-timeline",
-      "title": "Durum değişiklikleri — failover / switchover geçmişi",
-      "description": "Sadece seçili zaman aralığında durumu değişen backend/sunucu satırları listelenir; boş panel = değişiklik yok. master satırında yeşilin bir sunucudan diğerine geçtiği an failover/switchover anıdır. (Prometheus 2.33+ gerekir: @ end())",
+      "type": "table",
+      "title": "Failover / switchover geçmişi — seçili aralıkta trafiği el değiştiren backend'ler",
+      "description": "Seçili zaman aralığında health check durumu değişen backend'ler; her satırda o backend'i ŞU AN devralmış sunucu. master satırı = failover/switchover: server sütunu yeni primary, 'Son değişim' ne kadar önce olduğu. Değişim sayısı bir backend'deki tüm sunucuların durum değişimlerini sayar (tek switchover ≈ 2). Boş tablo = aralıkta değişiklik yok. En yeni olay en üstte.",
       "id": 43,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 6,
+        "h": 7,
         "w": 24,
         "x": 0,
         "y": 141
@@ -5024,93 +5046,211 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0) and on (host, proxy, server) (changes(((max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m] @ end()) > 0)",
-          "legendFormat": "{{proxy}} → {{server}}  ({{host}})",
+          "expr": "((min by (cluster, proxy, server) ((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)) != 2) and on (cluster, proxy) (max by (cluster, proxy) (changes(((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m])) > 0))",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "((min by (cluster, proxy, server) ((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)) != 2) and on (cluster, proxy) (max by (cluster, proxy) (changes(((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m])) > 0)) * 0 + on (cluster, proxy) group_left () max by (cluster, proxy) (changes(((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m]))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "((min by (cluster, proxy, server) ((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)) != 2) and on (cluster, proxy) (max by (cluster, proxy) (changes(((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m])) > 0)) * 0 + on (cluster, proxy) group_left () (time() - max by (cluster, proxy) (max_over_time((timestamp(changes(((max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (cluster, host, proxy) group_left () (2 * max by (cluster, host, proxy) (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (cluster, host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (cluster, host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[2m:1m]) > 0))[$__range:1m])))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "cluster",
+                "proxy",
+                "server",
+                "Value #A",
+                "Value #B",
+                "Value #C"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Value #A": "Şu an",
+              "Value #B": "Değişim sayısı",
+              "Value #C": "Son değişim"
+            },
+            "indexByName": {
+              "cluster": 0,
+              "proxy": 1,
+              "server": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Son değişim",
+                "desc": false
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "3": {
-                  "text": "AKTİF — trafik alıyor",
-                  "color": "green",
-                  "index": 0
-                },
-                "2": {
-                  "text": "BEKLEMEDE — health check'e göre devre dışı",
-                  "color": "blue",
-                  "index": 1
-                },
-                "6": {
-                  "text": "BAKIMDA (MAINT)",
-                  "color": "orange",
-                  "index": 2
-                },
-                "0": {
-                  "text": "KESİNTİ — backend'de aktif sunucu yok",
-                  "color": "red",
-                  "index": 3
-                },
-                "4": {
-                  "text": "KESİNTİ — backend'de aktif sunucu yok",
-                  "color": "red",
-                  "index": 4
-                }
-              }
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
             }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+          },
+          "noValue": "Seçili aralıkta failover / switchover yok"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Şu an"
+            },
+            "properties": [
               {
-                "color": "red",
-                "value": null
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 3
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    }
+                  ]
+                }
               },
               {
-                "color": "blue",
-                "value": 2
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "3": {
+                        "text": "AKTİF",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "2": {
+                        "text": "BEKLEMEDE",
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "6": {
+                        "text": "BAKIMDA",
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "0": {
+                        "text": "KESİNTİ",
+                        "color": "red",
+                        "index": 3
+                      },
+                      "4": {
+                        "text": "KESİNTİ",
+                        "color": "red",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
               },
               {
-                "color": "green",
-                "value": 3
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
               },
               {
-                "color": "orange",
-                "value": 5
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Değişim sayısı"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
           },
-          "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 0,
-            "spanNulls": false
-          },
-          "noValue": "Seçili aralıkta failover / durum değişikliği yok"
-        },
-        "overrides": []
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Son değişim"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "showValue": "never",
-        "mergeValues": true,
-        "alignValue": "center",
-        "rowHeight": 0.85,
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
         }
       }
     },
@@ -5127,7 +5267,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 147
+        "y": 148
       },
       "targets": [
         {
@@ -5135,8 +5275,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (host, proxy, server) (haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
-          "legendFormat": "{{proxy}} → {{server}} ({{host}})",
+          "expr": "max by (cluster, host, proxy, server) (haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_current_sessions{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))",
+          "legendFormat": "{{cluster}} {{proxy}} → {{server}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5208,7 +5348,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 147
+        "y": 148
       },
       "targets": [
         {
@@ -5312,7 +5452,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 155
+        "y": 156
       }
     },
     {
@@ -5328,7 +5468,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 156
+        "y": 157
       },
       "targets": [
         {
@@ -5881,7 +6021,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 163
+        "y": 164
       },
       "targets": [
         {
@@ -5966,7 +6106,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 163
+        "y": 164
       },
       "targets": [
         {
@@ -6047,7 +6187,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 163
+        "y": 164
       },
       "targets": [
         {
@@ -6132,7 +6272,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 171
+        "y": 172
       },
       "targets": [
         {
@@ -6217,7 +6357,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 171
+        "y": 172
       },
       "targets": [
         {
@@ -6320,7 +6460,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 171
+        "y": 172
       },
       "targets": [
         {
@@ -6416,7 +6556,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 179
+        "y": 180
       },
       "targets": [
         {
@@ -6516,7 +6656,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 179
+        "y": 180
       },
       "targets": [
         {
@@ -6601,7 +6741,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 187
+        "y": 188
       },
       "targets": [
         {
@@ -6701,7 +6841,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 187
+        "y": 188
       },
       "targets": [
         {
@@ -6786,7 +6926,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 195
+        "y": 196
       },
       "targets": [
         {
@@ -6878,7 +7018,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 195
+        "y": 196
       },
       "targets": [
         {
@@ -6970,7 +7110,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 203
+        "y": 204
       },
       "targets": [
         {
@@ -7062,7 +7202,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 203
+        "y": 204
       },
       "targets": [
         {
@@ -7162,7 +7302,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 211
+        "y": 212
       }
     },
     {
@@ -7178,7 +7318,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 212
+        "y": 213
       },
       "targets": [
         {
@@ -7325,7 +7465,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 218
+        "y": 219
       },
       "targets": [
         {
@@ -7670,7 +7810,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 218
+        "y": 219
       },
       "targets": [
         {
@@ -7796,7 +7936,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 227
+        "y": 228
       },
       "targets": [
         {
@@ -7884,7 +8024,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 233
+        "y": 234
       },
       "targets": [
         {
@@ -7970,7 +8110,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 233
+        "y": 234
       },
       "targets": [
         {
@@ -8049,7 +8189,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 240
+        "y": 241
       }
     },
     {
@@ -8065,7 +8205,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 241
+        "y": 242
       },
       "targets": [
         {
@@ -8146,7 +8286,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 241
+        "y": 242
       },
       "targets": [
         {
@@ -8227,7 +8367,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 241
+        "y": 242
       },
       "targets": [
         {
@@ -8319,7 +8459,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 249
+        "y": 250
       },
       "targets": [
         {
@@ -8411,7 +8551,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 249
+        "y": 250
       },
       "targets": [
         {
@@ -8496,7 +8636,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 249
+        "y": 250
       },
       "targets": [
         {
