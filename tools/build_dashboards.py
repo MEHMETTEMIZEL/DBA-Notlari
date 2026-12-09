@@ -454,8 +454,12 @@ def service_rows(b, unit_re, proc_re, proc_desc="Ani artış: bağlantı veya i�
          unit="s", w=8)
 
 
+# 0/4: yazma (primary) backend'inde aktif sunucu yok = gerçek sorun (kırmızı)
+# 10/14: diğer backend'lerde aktif sunucu yok = çoğu zaman beklenen (örn. senkron replika tanımsız), mavi
 HAPROXY_SHORT_MAP = vmap({3: ("AKTİF", "green"), 2: ("BEKLEMEDE", "blue"), 6: ("BAKIMDA", "orange"),
-                          0: ("KESİNTİ", "red"), 4: ("KESİNTİ", "red")})
+                          0: ("PRIMARY YOK", "red"), 4: ("PRIMARY YOK", "red"),
+                          10: ("Aktif sunucu yok", "blue"), 14: ("Aktif sunucu yok", "blue")})
+HAPROXY_WRITE_RE = "(?i).*(master|primary|write|rw).*"
 
 
 def haproxy_rows(b):
@@ -471,22 +475,29 @@ def haproxy_rows(b):
     b.row("HAProxy (cluster bazında, role=\"haproxy\")")
     # 1) Şu an: her backend'de trafiği alan sunucu(lar). BEKLEMEDE satırlar gizli; KESİNTİ/BAKIMDA görünür.
     G = "cluster, proxy, server"
-    CUR = "min by (" + G + ") (" + STATE + ")"
+    RAW = "min by (" + G + ") (" + STATE + ")"
+    # Yazma backend'i olmayan (adında master/primary/write/rw geçmeyen) backend'de aktif sunucu yoksa kod +10 (mavi).
+    NOACT = "(" + RAW + " < 2 or " + RAW + " == 4)"
+    NON_WRITE = (NOACT + " and on (" + G + ") label_replace(" + NOACT + ', "proxy", "-", "proxy", "' + HAPROXY_WRITE_RE + '")')
+    CUR = "(((" + NON_WRITE + ") + 10) or " + RAW + ")"   # parantez şart: + işlemi 'and'den önce gelir
     b.table("Trafik alan sunucular (şu an)",
             [(CUR + " != 2", "Durum")], ["cluster", "proxy", "server"], w=12, h=8, sort=("Durum", False),
-            cols={"Durum": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5))}},
+            cols={"Durum": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5), ("blue", 10))}},
             desc="Her backend (proxy) için şu an trafiği alan DB sunucusu. master satırındaki sunucu = şu anki primary. "
-                 "Health check'i geçmeyen (beklemedeki) sunucular gösterilmez. KESİNTİ (kırmızı, en üstte): backend'de hiç aktif sunucu yok, "
-                 "o porta bağlanan uygulama DB'ye ulaşamaz. replicas_sync sürekli KESİNTİ ise senkron replika yok "
-                 "(Patroni synchronous_mode kapalı veya sync standby düşmüş). Birden fazla HAProxy varsa en kötü durum gösterilir.")
+                 "Health check'i geçmeyen (beklemedeki) sunucular gösterilmez. "
+                 "Kırmızı sadece gerçek sorunda: PRIMARY YOK = yazma backend'inde (adında master/primary/write/rw geçen) aktif sunucu yok, "
+                 "uygulama yazamaz. Mavi 'Aktif sunucu yok' = diğer backend'lerde hiç sunucu health check'i geçmiyor; "
+                 "örneğin senkron replika tanımlı değilse replicas_sync hep böyledir ve bu beklenen bir durumdur. "
+                 "Birden fazla HAProxy varsa en kötü durum gösterilir.")
     b.table("Backend'ler",
             [(PX("haproxy_backend_active_servers", "backend"), "Aktif sunucu"),
              (PX("haproxy_backend_backup_servers", "backend"), "Yedek sunucu"),
              (PX("haproxy_backend_current_sessions", "backend"), "Oturum")],
             ["host", "proxy"], w=6, h=8, sort=("Aktif sunucu", False),
-            cols={"Aktif sunucu": {"decimals": 0, "th": steps(("red", None), ("green", 1))}},
-            desc="Aktif sunucu 0 olan backend trafiği karşılayamaz (kırmızı). Write backend'inde tam olarak 1 olmalı (tek primary); "
-                 "read backend'lerinde birden fazla olabilir.")
+            cols={"Aktif sunucu": {"decimals": 0, "th": steps(("blue", None), ("green", 1))}},
+            desc="Write (master) backend'inde tam olarak 1 olmalı (tek primary); read backend'lerinde birden fazla olabilir. "
+                 "0 mavi gösterilir çünkü replicas_sync gibi backend'lerde beklenen olabilir; primary backend'inin boş kalması "
+                 "soldaki tabloda kırmızı PRIMARY YOK olarak çıkar.")
     b.table("Frontend'ler",
             [(PX("haproxy_frontend_current_sessions", "frontend"), "Oturum"),
              (PX("haproxy_frontend_limit_sessions", "frontend"), "Limit"),
@@ -504,7 +515,7 @@ def haproxy_rows(b):
              (F + " * 0 + on (cluster, proxy) group_left () " + CH, "Değişim sayısı"),
              (F + " * 0 + on (cluster, proxy) group_left () (time() - " + LAST + ")", "Son değişim")],
             ["cluster", "proxy", "server"], w=24, h=7, sort=("Son değişim", False),
-            cols={"Şu an": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5))},
+            cols={"Şu an": {"map": HAPROXY_SHORT_MAP, "th": steps(("red", None), ("green", 3), ("orange", 5), ("blue", 10))},
                   "Değişim sayısı": {"decimals": 0},
                   "Son değişim": {"unit": "s", "decimals": 0}},
             desc="Seçili zaman aralığında health check durumu değişen backend'ler; her satırda o backend'i ŞU AN devralmış sunucu. "
