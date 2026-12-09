@@ -4526,17 +4526,17 @@
       }
     },
     {
-      "type": "state-timeline",
-      "title": "Trafik hangi DB node'una gidiyor? (backend → sunucu)",
-      "description": "Her satır bir backend'deki bir DB sunucusu. YEŞİL: health check geçiyor, trafik bu sunucuya gidiyor. MAVİ: sunucu sağlam olabilir ama bu backend için seçilmemiş; örneğin primary (write) backend'inde replikalar Patroni health check'i (/primary) geçmediği için normalde MAVİ görünür, bu bir hata değildir. KIRMIZI: backend'de hiç aktif sunucu yok, o porta gelen uygulama bağlanamaz. Failover anı: write backend'inde yeşilin bir sunucudan diğerine geçtiği an.",
+      "type": "table",
+      "title": "Trafik hangi DB node'una gidiyor? (şu an)",
       "id": 40,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Satır = HAProxy backend'i (uygulamanın bağlandığı port), sütun = DB sunucusu. AKTİF (yeşil): trafik bu sunucuya gidiyor. BEKLEMEDE (mavi): bu backend için seçilmemiş; örneğin master backend'inde replikalar Patroni health check'ini (/primary) geçmediği için normalde mavidir. BAKIMDA (turuncu): HAProxy'de MAINT. KESİNTİ (kırmızı): backend'de hiç aktif sunucu yok, o porta bağlanan uygulama DB'ye ulaşamaz. replicas_sync satırı sürekli kırmızıysa senkron replika yok (Patroni synchronous_mode kapalı veya sync standby düşmüş). Birden fazla HAProxy varsa hücre en kötü durumu gösterir.",
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 133
       },
@@ -4546,11 +4546,31 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0)",
-          "legendFormat": "{{proxy}} → {{server}}  ({{host}})",
+          "expr": "min by (proxy, server) ((max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))",
+          "legendFormat": "",
           "refId": "A",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "rowField": "proxy",
+            "columnField": "server",
+            "valueField": "Value",
+            "emptyValue": "null"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "proxy\\server": "Backend ↓  /  Sunucu →"
+            }
+          }
         }
       ],
       "fieldConfig": {
@@ -4560,27 +4580,27 @@
               "type": "value",
               "options": {
                 "3": {
-                  "text": "AKTİF — trafik alıyor",
+                  "text": "AKTİF",
                   "color": "green",
                   "index": 0
                 },
                 "2": {
-                  "text": "BEKLEMEDE — health check'e göre devre dışı",
+                  "text": "BEKLEMEDE",
                   "color": "blue",
                   "index": 1
                 },
                 "6": {
-                  "text": "BAKIMDA (MAINT)",
+                  "text": "BAKIMDA",
                   "color": "orange",
                   "index": 2
                 },
                 "0": {
-                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "text": "KESİNTİ",
                   "color": "red",
                   "index": 3
                 },
                 "4": {
-                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "text": "KESİNTİ",
                   "color": "red",
                   "index": 4
                 }
@@ -4601,33 +4621,51 @@
               {
                 "color": "green",
                 "value": 3
+              },
+              {
+                "color": "orange",
+                "value": 5
               }
             ]
           },
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 0,
-            "spanNulls": false
+            "align": "center",
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "basic"
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Backend ↓  /  Sunucu →"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "showValue": "never",
-        "mergeValues": true,
-        "alignValue": "center",
-        "rowHeight": 0.85,
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false
         }
       }
     },
@@ -4643,8 +4681,8 @@
       "gridPos": {
         "h": 8,
         "w": 6,
-        "x": 0,
-        "y": 141
+        "x": 12,
+        "y": 133
       },
       "targets": [
         {
@@ -4806,8 +4844,8 @@
       "gridPos": {
         "h": 8,
         "w": 6,
-        "x": 6,
-        "y": 141
+        "x": 18,
+        "y": 133
       },
       "targets": [
         {
@@ -4966,10 +5004,121 @@
       }
     },
     {
+      "type": "state-timeline",
+      "title": "Durum değişiklikleri — failover / switchover geçmişi",
+      "description": "Sadece seçili zaman aralığında durumu değişen backend/sunucu satırları listelenir; boş panel = değişiklik yok. master satırında yeşilin bir sunucudan diğerine geçtiği an failover/switchover anıdır. (Prometheus 2.33+ gerekir: @ end())",
+      "id": 43,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 141
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0) and on (host, proxy, server) (changes(((max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) + on (host, proxy) group_left () (2 * max by (host, proxy) (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")))) + 4 * (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"MAINT\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"MAINT\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or (max by (host, proxy, server) (haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\", state=\"UP\"} or label_replace(haproxy_server_status{cluster=~\"$cluster\", role=\"haproxy\", state=\"UP\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\")) or max by (host, proxy, server) (haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\", proxy!=\"\"} or label_replace(haproxy_server_up{cluster=~\"$cluster\", role=\"haproxy\"}, \"proxy\", \"$1\", \"backend\", \"(.+)\"))) * 0))[$__range:1m] @ end()) > 0)",
+          "legendFormat": "{{proxy}} → {{server}}  ({{host}})",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "3": {
+                  "text": "AKTİF — trafik alıyor",
+                  "color": "green",
+                  "index": 0
+                },
+                "2": {
+                  "text": "BEKLEMEDE — health check'e göre devre dışı",
+                  "color": "blue",
+                  "index": 1
+                },
+                "6": {
+                  "text": "BAKIMDA (MAINT)",
+                  "color": "orange",
+                  "index": 2
+                },
+                "0": {
+                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "color": "red",
+                  "index": 3
+                },
+                "4": {
+                  "text": "KESİNTİ — backend'de aktif sunucu yok",
+                  "color": "red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 2
+              },
+              {
+                "color": "green",
+                "value": 3
+              },
+              {
+                "color": "orange",
+                "value": 5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "noValue": "Seçili aralıkta failover / durum değişikliği yok"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Sunucu başına aktif oturum",
       "description": "Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.",
-      "id": 43,
+      "id": 44,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4977,8 +5126,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 141
+        "x": 0,
+        "y": 147
       },
       "targets": [
         {
@@ -5050,16 +5199,16 @@
       "type": "timeseries",
       "title": "Bağlantı hataları ve yeniden denemeler",
       "description": "Bağlantı hatası: HAProxy DB sunucusuna bağlanamadı. Retry/redispatch: bağlantı başka denemeye veya sunucuya aktarıldı. Failover anında kısa bir sıçrama normaldir; sürekli değer ağ veya DB tarafında sorun demektir.",
-      "id": 44,
+      "id": 45,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "h": 7,
-        "w": 24,
-        "x": 0,
-        "y": 149
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 147
       },
       "targets": [
         {
@@ -5157,20 +5306,20 @@
       "type": "row",
       "title": "İşletim Sistemi — seçili job/cluster'daki host'lar (node / windows exporter)",
       "collapsed": false,
-      "id": 45,
+      "id": 46,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 156
+        "y": 155
       }
     },
     {
       "type": "table",
       "title": "Host özeti",
       "description": "Sadece seçili job/cluster/instance'a ait host'lar. Renkler: yeşil normal, turuncu dikkat, kırmızı müdahale.",
-      "id": 46,
+      "id": 47,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5179,7 +5328,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 157
+        "y": 156
       },
       "targets": [
         {
@@ -5723,7 +5872,7 @@
       "type": "timeseries",
       "title": "CPU kullanımı (%)",
       "description": "",
-      "id": 47,
+      "id": 48,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5732,7 +5881,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 164
+        "y": 163
       },
       "targets": [
         {
@@ -5808,7 +5957,7 @@
       "type": "timeseries",
       "title": "CPU iowait / steal / system (%)",
       "description": "iowait: CPU diski bekliyor. steal: sanallaştırma katmanı CPU'yu başka VM'e veriyor. system: çekirdek yükü.",
-      "id": 48,
+      "id": 49,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5817,7 +5966,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 164
+        "y": 163
       },
       "targets": [
         {
@@ -5889,7 +6038,7 @@
       "type": "timeseries",
       "title": "Load5 / çekirdek",
       "description": "1 üzerinde kalıcı değer: çalışmayı bekleyen iş kuyruğu (CPU veya I/O doygunluğu).",
-      "id": 49,
+      "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5898,7 +6047,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 164
+        "y": 163
       },
       "targets": [
         {
@@ -5974,7 +6123,7 @@
       "type": "timeseries",
       "title": "RAM kullanımı (%)",
       "description": "",
-      "id": 50,
+      "id": 51,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5983,7 +6132,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 172
+        "y": 171
       },
       "targets": [
         {
@@ -6059,7 +6208,7 @@
       "type": "timeseries",
       "title": "Bellek dağılımı",
       "description": "DB sunucularında page cache'in büyük olması normaldir ve iyidir; okumaları hızlandırır.",
-      "id": 51,
+      "id": 52,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6068,7 +6217,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 172
+        "y": 171
       },
       "targets": [
         {
@@ -6162,7 +6311,7 @@
       "type": "timeseries",
       "title": "Swap kullanımı ve swap trafiği",
       "description": "Kullanılan swap'tan çok swap TRAFİĞİ önemlidir: sayfa/sn > 0 sürekli ise bellek yetersiz.",
-      "id": 52,
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6171,7 +6320,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 172
+        "y": 171
       },
       "targets": [
         {
@@ -6258,7 +6407,7 @@
       "type": "timeseries",
       "title": "Disk doluluğu (%)",
       "description": "",
-      "id": 53,
+      "id": 54,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6267,7 +6416,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 180
+        "y": 179
       },
       "targets": [
         {
@@ -6358,7 +6507,7 @@
       "type": "timeseries",
       "title": "24 saat sonra tahmini boş alan",
       "description": "Son 6 saatin eğilimiyle 24 saat sonrası. Kesikli çizginin (0) altına inen mount point dolacak.",
-      "id": 54,
+      "id": 55,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6367,7 +6516,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 180
+        "y": 179
       },
       "targets": [
         {
@@ -6443,7 +6592,7 @@
       "type": "timeseries",
       "title": "Disk gecikmesi (ms)",
       "description": "Veritabanı için en kritik disk metriği. SSD'de yazma gecikmesi > 5-10 ms: commit ve checkpoint yavaşlar.",
-      "id": 55,
+      "id": 56,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6452,7 +6601,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 188
+        "y": 187
       },
       "targets": [
         {
@@ -6543,7 +6692,7 @@
       "type": "timeseries",
       "title": "Disk meşguliyeti (%util)",
       "description": "Diskin en az bir I/O ile meşgul olduğu zaman oranı. Tek kafalı HDD'de %100 doygunluktur; SSD/NVMe ve SAN paralel çalıştığı için %100 util tek başına doygunluk demek değildir. Asıl gösterge disk gecikmesidir: util yüksek ama gecikme düşükse sorun yok.",
-      "id": 56,
+      "id": 57,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6552,7 +6701,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 188
+        "y": 187
       },
       "targets": [
         {
@@ -6628,7 +6777,7 @@
       "type": "timeseries",
       "title": "Disk okuma / yazma (bayt/sn)",
       "description": "",
-      "id": 57,
+      "id": 58,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6637,7 +6786,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 196
+        "y": 195
       },
       "targets": [
         {
@@ -6720,7 +6869,7 @@
       "type": "timeseries",
       "title": "Disk IOPS",
       "description": "",
-      "id": 58,
+      "id": 59,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6729,7 +6878,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 196
+        "y": 195
       },
       "targets": [
         {
@@ -6812,7 +6961,7 @@
       "type": "timeseries",
       "title": "Ağ trafiği",
       "description": "",
-      "id": 59,
+      "id": 60,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6821,7 +6970,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 204
+        "y": 203
       },
       "targets": [
         {
@@ -6904,7 +7053,7 @@
       "type": "timeseries",
       "title": "Ağ hataları ve TCP",
       "description": "Listen overflow: bağlantı kuyruğu taşıyor. Retransmit artışı: ağ kaybı veya tıkanıklık.",
-      "id": 60,
+      "id": 61,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6913,7 +7062,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 204
+        "y": 203
       },
       "targets": [
         {
@@ -7007,20 +7156,20 @@
       "type": "row",
       "title": "Servisler — systemd (veritabanı ve exporter servisleri)",
       "collapsed": false,
-      "id": 61,
+      "id": 62,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 212
+        "y": 211
       }
     },
     {
       "type": "table",
       "title": "Exporter kapsamı — seçili host'larda hangi exporter'lar var?",
       "description": "Bir host için 'systemd' satırı yoksa o host'ta systemd exporter kurulu değil veya Prometheus'ta tanımlı değil; aşağıdaki systemd panelleri o host için boş kalır. Çözüm: systemd_exporter kurmak ya da node_exporter'ı --collector.systemd ile çalıştırmak.",
-      "id": 62,
+      "id": 63,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7029,7 +7178,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 213
+        "y": 212
       },
       "targets": [
         {
@@ -7167,7 +7316,7 @@
       "type": "table",
       "title": "Servis tablosu",
       "description": "Çalışma süresi kısa olan servis yakın zamanda yeniden başlamış demektir. Restart (24 sa) > 0: çökme / OOM / health check.",
-      "id": 63,
+      "id": 64,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7176,7 +7325,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 219
+        "y": 218
       },
       "targets": [
         {
@@ -7512,7 +7661,7 @@
       "type": "table",
       "title": "Failed unit'ler (host'taki tümü)",
       "description": "Boş tablo iyidir. Doluysa: systemctl status <unit> ve journalctl -u <unit>.",
-      "id": 64,
+      "id": 65,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7521,7 +7670,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 219
+        "y": 218
       },
       "targets": [
         {
@@ -7638,7 +7787,7 @@
       "type": "state-timeline",
       "title": "Servis kesintileri — seçili aralıkta en az bir kez duran veritabanı servisleri",
       "description": "Sadece seçili zaman aralığında en az bir kez duran veritabanı servisleri listelenir; boş panel = kesinti yok. Kırmızı bölüm servisin çalışmadığı aralık, üzerine gelince başlangıç ve bitiş görünür. Tüm servislerin anlık durumu Servis tablosunda. (Prometheus 2.33+ gerekir: @ end())",
-      "id": 65,
+      "id": 66,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7647,7 +7796,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 228
+        "y": 227
       },
       "targets": [
         {
@@ -7726,7 +7875,7 @@
       "type": "timeseries",
       "title": "Servis restart'ları",
       "description": "",
-      "id": 66,
+      "id": 67,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7735,7 +7884,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 234
+        "y": 233
       },
       "targets": [
         {
@@ -7812,7 +7961,7 @@
       "type": "timeseries",
       "title": "Servis çalışma süresi (düşüş = restart)",
       "description": "Testere dişi gibi sıfıra düşen çizgi servisin yeniden başladığı anı gösterir.",
-      "id": 67,
+      "id": 68,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7821,7 +7970,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 234
+        "y": 233
       },
       "targets": [
         {
@@ -7894,20 +8043,20 @@
       "type": "row",
       "title": "Süreçler — process exporter",
       "collapsed": false,
-      "id": 68,
+      "id": 69,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 241
+        "y": 240
       }
     },
     {
       "type": "timeseries",
       "title": "Süreç CPU (çekirdek)",
       "description": "1 = bir çekirdeğin tamamı.",
-      "id": 69,
+      "id": 70,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7916,7 +8065,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 242
+        "y": 241
       },
       "targets": [
         {
@@ -7988,7 +8137,7 @@
       "type": "timeseries",
       "title": "Süreç bellek (RSS)",
       "description": "",
-      "id": 70,
+      "id": 71,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -7997,7 +8146,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 242
+        "y": 241
       },
       "targets": [
         {
@@ -8069,7 +8218,7 @@
       "type": "timeseries",
       "title": "Süreç disk I/O",
       "description": "",
-      "id": 71,
+      "id": 72,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8078,7 +8227,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 242
+        "y": 241
       },
       "targets": [
         {
@@ -8161,7 +8310,7 @@
       "type": "timeseries",
       "title": "Süreç ve thread sayısı",
       "description": "PostgreSQL her bağlantı için ayrı süreç açar: süreç sayısı ≈ bağlantı sayısı + ~10 arka plan süreci (checkpointer, walwriter, autovacuum, WAL sender…). Ani artış bağlantı fırtınasıdır.",
-      "id": 72,
+      "id": 73,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8170,7 +8319,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 250
+        "y": 249
       },
       "targets": [
         {
@@ -8253,7 +8402,7 @@
       "type": "timeseries",
       "title": "Açık dosya limiti doluluğu (%)",
       "description": "ulimit -n doluluğu. %80 üzeri 'too many open files' riski.",
-      "id": 73,
+      "id": 74,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8262,7 +8411,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 250
+        "y": 249
       },
       "targets": [
         {
@@ -8338,7 +8487,7 @@
       "type": "timeseries",
       "title": "Süreç yaşı (düşüş = restart)",
       "description": "",
-      "id": 74,
+      "id": 75,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -8347,7 +8496,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 250
+        "y": 249
       },
       "targets": [
         {

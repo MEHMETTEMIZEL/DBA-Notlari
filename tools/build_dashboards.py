@@ -472,14 +472,31 @@ def haproxy_rows(b):
     STATE = UP + " + on (host, proxy) group_left () (2 * max by (host, proxy) " + UP + ") + 4 * " + MAINT
 
     b.row("HAProxy (cluster bazında, role=\"haproxy\")")
-    b.timeline("Trafik hangi DB node'una gidiyor? (backend → sunucu)", STATE,
-               "{{proxy}} → {{server}}  ({{host}})", w=24, h=8, mappings=HAPROXY_STATE_MAP,
-               th=steps(("red", None), ("blue", 2), ("green", 3)),
-               desc="Her satır bir backend'deki bir DB sunucusu. YEŞİL: health check geçiyor, trafik bu sunucuya gidiyor. "
-                    "MAVİ: sunucu sağlam olabilir ama bu backend için seçilmemiş; örneğin primary (write) backend'inde replikalar "
-                    "Patroni health check'i (/primary) geçmediği için normalde MAVİ görünür, bu bir hata değildir. "
-                    "KIRMIZI: backend'de hiç aktif sunucu yok, o porta gelen uygulama bağlanamaz. "
-                    "Failover anı: write backend'inde yeşilin bir sunucudan diğerine geçtiği an.")
+    # 1) Anlık eşleme matrisi: satır = backend, sütun = DB sunucusu. Birden fazla HAProxy varsa en kötü durum (min).
+    short = vmap({3: ("AKTİF", "green"), 2: ("BEKLEMEDE", "blue"), 6: ("BAKIMDA", "orange"),
+                  0: ("KESİNTİ", "red"), 4: ("KESİNTİ", "red")})
+    b.panels.append({
+        "type": "table", "title": "Trafik hangi DB node'una gidiyor? (şu an)", "id": b._nid(), "datasource": DS,
+        "description": "Satır = HAProxy backend'i (uygulamanın bağlandığı port), sütun = DB sunucusu. "
+                       "AKTİF (yeşil): trafik bu sunucuya gidiyor. BEKLEMEDE (mavi): bu backend için seçilmemiş; "
+                       "örneğin master backend'inde replikalar Patroni health check'ini (/primary) geçmediği için normalde mavidir. "
+                       "BAKIMDA (turuncu): HAProxy'de MAINT. KESİNTİ (kırmızı): backend'de hiç aktif sunucu yok, o porta bağlanan uygulama DB'ye ulaşamaz. "
+                       "replicas_sync satırı sürekli kırmızıysa senkron replika yok (Patroni synchronous_mode kapalı veya sync standby düşmüş). "
+                       "Birden fazla HAProxy varsa hücre en kötü durumu gösterir.",
+        "gridPos": b._place(12, 8),
+        "targets": b._targets(["min by (proxy, server) (" + STATE + ")"], instant=True, fmt="table"),
+        "transformations": [
+            {"id": "groupingToMatrix", "options": {"rowField": "proxy", "columnField": "server",
+                                                   "valueField": "Value", "emptyValue": "null"}},
+            {"id": "organize", "options": {"renameByName": {"proxy\server": "Backend ↓  /  Sunucu →"}}}],
+        "fieldConfig": {"defaults": {"mappings": short, "thresholds": steps(("red", None), ("blue", 2), ("green", 3), ("orange", 5)),
+                                     "color": {"mode": "thresholds"}, "noValue": "-",
+                                     "custom": {"align": "center", "cellOptions": {"type": "color-background", "mode": "basic"}}},
+                        "overrides": [{"matcher": {"id": "byName", "options": "Backend ↓  /  Sunucu →"},
+                                       "properties": [{"id": "custom.cellOptions", "value": {"type": "auto"}},
+                                                      {"id": "custom.align", "value": "left"}]}]},
+        "options": {"showHeader": True, "cellHeight": "md", "footer": {"show": False}},
+    })
     b.table("Backend'ler",
             [(PX("haproxy_backend_active_servers", "backend"), "Aktif sunucu"),
              (PX("haproxy_backend_backup_servers", "backend"), "Yedek sunucu"),
@@ -496,6 +513,13 @@ def haproxy_rows(b):
             cols={"Doluluk %": {"unit": "percent", "decimals": 0, "th": TH_PCT}},
             desc="Frontend'in maxconn'a göre doluluğu. %100'e ulaşınca yeni bağlantılar kuyrukta bekler veya reddedilir; "
                  "DB'ye hiç ulaşmayan bağlantı hataları buradan çıkar.")
+    b.timeline("Durum değişiklikleri — failover / switchover geçmişi", STATE + " and on (host, proxy, server) "
+               "(changes((" + STATE + ")[$__range:1m] @ end()) > 0)",
+               "{{proxy}} → {{server}}  ({{host}})", w=24, h=6, mappings=HAPROXY_STATE_MAP,
+               th=steps(("red", None), ("blue", 2), ("green", 3), ("orange", 5)),
+               desc="Sadece seçili zaman aralığında durumu değişen backend/sunucu satırları listelenir; boş panel = değişiklik yok. "
+                    "master satırında yeşilin bir sunucudan diğerine geçtiği an failover/switchover anıdır. (Prometheus 2.33+ gerekir: @ end())")
+    b.panels[-1]["fieldConfig"]["defaults"]["noValue"] = "Seçili aralıkta failover / durum değişikliği yok"
     b.ts("Sunucu başına aktif oturum",
          [(SV("haproxy_server_current_sessions"), "{{proxy}} → {{server}} ({{host}})")],
          w=12, desc="Trafiğin hangi DB node'una gittiği. Failover sonrası yükün yeni primary'ye geçtiğini doğrulayın.")
@@ -504,7 +528,7 @@ def haproxy_rows(b):
          [(RX("haproxy_backend_connection_errors_total"), "{{proxy}} bağlantı hatası ({{host}})"),
           (RX("haproxy_backend_retry_warnings_total"), "{{proxy}} retry ({{host}})"),
           (RX("haproxy_backend_redispatch_warnings_total"), "{{proxy}} redispatch ({{host}})")],
-         unit="ops", w=24, h=7, th=TH_ZERO_BAD,
+         unit="ops", w=12, h=8, th=TH_ZERO_BAD,
          desc="Bağlantı hatası: HAProxy DB sunucusuna bağlanamadı. Retry/redispatch: bağlantı başka denemeye veya sunucuya aktarıldı. "
               "Failover anında kısa bir sıçrama normaldir; sürekli değer ağ veya DB tarafında sorun demektir.")
 
