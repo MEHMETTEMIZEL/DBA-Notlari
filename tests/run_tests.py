@@ -177,6 +177,72 @@ def scenario_log():
     return "\n".join(L) + "\n"
 
 
+def plan_scenario_log():
+    """auto_explain planları, kullanıcı hataları ve Linux sinyalleri içeren uydurma PG logu."""
+    L = []
+
+    def w(ts, pid, who, level, msg):
+        L.append("2026-12-01 %s.000 +03 [%d] %s %s:  %s" % (ts, pid, who, level, msg))
+
+    Q = "SELECT * FROM orders o WHERE o.customer_id = 42 AND o.status = 'paid'"
+    # İyi plan: index (01:00-01:50)
+    for i in range(6):
+        w("01:%02d:00" % (i * 10), 1000 + i, "app@shop", "LOG", "duration: 61%d.000 ms  plan:" % i)
+        L += ["\tQuery Text: " + Q,
+              "\tIndex Scan using ix_orders_customer on orders o  (cost=0.43..120.50 rows=12 width=64) (actual time=0.050..600.000 rows=10 loops=1)",
+              "\t  Index Cond: (customer_id = 42)",
+              "\t  Filter: ((status)::text = 'paid'::text)",
+              "\t  Rows Removed by Filter: 3",
+              "\t  Buffers: shared hit=15"]
+    # Kötü plan: Seq Scan (03:00 sonrası)
+    for i in range(8):
+        w("03:%02d:00" % (i * 5), 1100 + i, "app@shop", "LOG", "duration: 80%d0.000 ms  plan:" % i)
+        L += ["\tQuery Text: " + Q,
+              "\tSeq Scan on orders o  (cost=0.00..180000.00 rows=1 width=64) (actual time=10.000..8000.000 rows=10 loops=1)",
+              "\t  Filter: ((customer_id = 42) AND ((status)::text = 'paid'::text))",
+              "\t  Rows Removed by Filter: 4999990",
+              "\t  Buffers: shared hit=2000 read=150000"]
+    # Nested Loop içinde Seq Scan + yanlış tahmin
+    w("04:00:00", 1200, "report@dwh", "LOG", "duration: 25000.000 ms  plan:")
+    L += ["\tQuery Text: SELECT c.name, sum(i.qty) FROM customers c JOIN order_items i ON i.customer_id = c.id WHERE c.city = 'Ankara' GROUP BY c.name",
+          "\tHashAggregate  (cost=5000.00..5100.00 rows=100 width=40) (actual time=24900.000..24950.000 rows=900 loops=1)",
+          "\t  ->  Nested Loop  (cost=0.00..4900.00 rows=5 width=40) (actual time=1.000..24800.000 rows=90000 loops=1)",
+          "\t        Join Filter: (i.customer_id = c.id)",
+          "\t        ->  Seq Scan on customers c  (cost=0.00..400.00 rows=5 width=36) (actual time=0.010..40.000 rows=5000 loops=1)",
+          "\t              Filter: ((city)::text = 'Ankara'::text)",
+          "\t              Rows Removed by Filter: 95000",
+          "\t        ->  Seq Scan on order_items i  (cost=0.00..900.00 rows=18 width=12) (actual time=0.010..4.900 rows=18 loops=5000)",
+          "\t              Filter: (customer_id = c.id)"]
+    # Diske taşan sort (JSON formatı)
+    w("05:00:00", 1300, "report@dwh", "LOG", "duration: 9000.000 ms  plan:")
+    L += ['\t{', '\t  "Query Text": "SELECT * FROM events ORDER BY created_at DESC",',
+          '\t  "Plan": {"Node Type": "Sort", "Plan Rows": 1000000, "Actual Rows": 1000000, "Actual Loops": 1,',
+          '\t    "Sort Method": "external merge", "Sort Space Type": "Disk", "Sort Space Used": 512000,',
+          '\t    "Plans": [{"Node Type": "Seq Scan", "Relation Name": "events", "Alias": "events", "Plan Rows": 1000000,',
+          '\t               "Actual Rows": 1000000, "Actual Loops": 1}]}', '\t}']
+    # Zamanla yavaşlayan sorgu (plan logu yok)
+    for i in range(6):
+        w("02:%02d:00" % i, 1400 + i, "api@crm", "LOG", "duration: 600.000 ms  statement: SELECT * FROM tickets WHERE owner_id = %d" % i)
+    for i in range(6):
+        w("08:%02d:00" % i, 1500 + i, "api@crm", "LOG", "duration: 5200.000 ms  statement: SELECT * FROM tickets WHERE owner_id = %d" % i)
+    # Sistem kaynaklı an: 10:15'te 10 farklı sorgu + checkpoint
+    w("10:13:00", 50, "", "LOG", "checkpoint starting: time")
+    for i in range(10):
+        w("10:15:%02d" % i, 1600 + i, "app@shop", "LOG", "duration: 3000.000 ms  statement: SELECT * FROM table_%d" % i)
+    w("10:16:00", 50, "", "LOG", "checkpoint complete: wrote 90000 buffers (30.0%); 0 WAL file(s) added, 0 removed, 3 recycled; "
+      "write=150.000 s, sync=25.500 s, total=180.000 s; sync files=40, longest=12.500 s, average=0.600 s")
+    # Kullanıcı hataları
+    for i in range(30):
+        w("09:%02d:00" % i, 1700 + i, "app@shop", "ERROR", 'duplicate key value violates unique constraint "orders_pkey"')
+    for i in range(5):
+        w("11:%02d:00" % i, 1800 + i, "etl@dwh", "FATAL", "terminating connection due to administrator command")
+    w("12:00:00", 1900, "app@shop", "ERROR", "canceling statement due to statement timeout")
+    # Linux
+    w("13:00:00", 10, "", "LOG", "could not fork new process for connection: Resource temporarily unavailable")
+    w("13:01:00", 10, "", "LOG", "could not open file \"base/16384/2619\": Too many open files")
+    return "\n".join(L) + "\n"
+
+
 def test_advisor(rel, facts, expect, title):
     print("\n[%s]" % title)
     mod = load(rel)
@@ -261,6 +327,51 @@ def main():
         rc, msg = run_cli("postgresql/logs/pg_log_report.py", [path, "-o", out])
         html_text = open(out, encoding="utf-8").read()
         check("HTML: 'Ne Yapmalı?' bölümü ve anomali işareti", rc == 0 and "Ne Yapmalı?" in html_text and "class='mark'" in html_text)
+
+    print("\n[PostgreSQL log: plan analizi, kullanıcı hataları, Linux sinyalleri]")
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "plans.log")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(plan_scenario_log())
+        A = mod.analyze(mod.iter_entries([path]))
+        check("16 plan okundu (text + JSON)", A["plan_n"] == 16)
+        ch = mod.plan_changes(A)
+        check("orders sorgusunda plan gerilemesi", bool(ch) and ch[0]["regressed"] and "orders" in ch[0]["fp"])
+        diffs, steps = mod.revert_steps(ch[0])
+        check("fark: Index Scan -> Seq Scan", any("Index Scan (ix_orders_customer) → Seq Scan" in x for x in diffs))
+        check("dönüş adımları: ANALYZE + kaybolan index + EXPLAIN",
+              "ANALYZE orders;" in steps and "ix_orders_customer" in steps and "EXPLAIN (ANALYZE, BUFFERS)" in steps)
+        P = [P for fp, P in A["plans"].items() if "order_items" in fp][0]
+        dg = mod.diagnose_plan(list(P["variants"].values())[0]["nodes"], P["query"], "report", 0)
+        check("Nested Loop içinde Seq Scan + join index önerisi",
+              any(x[1].startswith("Nested Loop") and "ON order_items (customer_id)" in x[3] for x in dg))
+        check("satır tahmini hatası kaynağı customers taraması",
+              any(x[1] == "Satır tahmini hatalı" and "customers" in x[2] for x in dg))
+        P = [P for fp, P in A["plans"].items() if "events" in fp][0]
+        check("JSON plan: sort diske taştı", any(x[1] == "Sort diske taştı" for x in
+                                                 mod.diagnose_plan(list(P["variants"].values())[0]["nodes"], "", "r", 0)))
+        q, nodes = mod.parse_plan("Query Text: SELECT 1\nSeq Scan on t  (cost=0.00..1.00 rows=10 width=4) (actual rows=50000 loops=1)\n"
+                                  "  Filter: ((a = 1) AND (b = 2))\n  Rows Removed by Filter: 10")
+        check("bağımlı sütunlar için CREATE STATISTICS",
+              any("CREATE STATISTICS" in x[3] and "ON a, b FROM t" in x[3] for x in mod.diagnose_plan(nodes, q, "u", 0)))
+        node = mod._derive(mod._node(0, "Seq Scan", None, "users", None, 1, 1, 1, None,
+                                     ["Filter: (lower((email)::text) = 'a@b.c'::text)"]))
+        check("fonksiyonlu filtre -> ifade index'i", "lower(email)" in (mod.index_advice(node) or ("", ""))[1])
+        check("zamanla yavaşlayan sorgu (tickets)", any("tickets" in x[0] for x in mod.sudden_slow(A)))
+        st = mod.slow_storms(A)
+        check("sistem kaynaklı yavaşlama anı + checkpoint çakışması", len(st) == 1 and st[0][2])
+        check("checkpoint fsync 12.5 sn", bool(A["ckpt_sync"]) and A["ckpt_sync"][0][2] == 12.5)
+        check("kullanıcı hataları: app 31, etl 5 FATAL",
+              A["uerr"]["app"]["n"] == 31 and A["uerr"]["etl"]["lv"]["FATAL"] == 5)
+        titles = " | ".join(r[1] for r in mod.recommend(A, False))
+        for needle in ("planı değişti", "Nested Loop içinde", "yeni süreç açamıyor", "Açık dosya limiti",
+                       "zamanla yavaşladı", "Sistem kaynaklı", "fsync"):
+            check("öneri: " + needle, needle in titles)
+        out = os.path.join(d, "p.html")
+        rc, msg = run_cli("postgresql/logs/pg_log_report.py", [path, "-o", out])
+        h = open(out, encoding="utf-8").read() if rc == 0 else ""
+        check("HTML: plan ve kullanıcı bölümleri", rc == 0 and "Sorgu Planları" in h and "Kullanıcı Bazında Hatalar" in h
+              and "Eski (hızlı) plana dönüş" in h)
 
     print("\n[MySQL slow log raporu]")
     mod = load("mysql/logs/mysql_slowlog_report.py")
