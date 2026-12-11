@@ -1,0 +1,44 @@
+-- =============================================================================
+-- dba.restore_logs tracking tablosu (hedef cluster, admin veritabanı)
+-- Mevcut tablo varsa sadece eksik kolonları ekler; tekrar çalıştırılabilir.
+--   psql -h 1.1.5.1 -p 5000 -U postgres -d admin -f restore_logs.sql
+-- =============================================================================
+CREATE SCHEMA IF NOT EXISTS dba;
+
+CREATE TABLE IF NOT EXISTS dba.restore_logs (
+    id          bigserial PRIMARY KEY,
+    target_db   text        NOT NULL,
+    status      text        NOT NULL,
+    details     text,
+    start_time  timestamptz NOT NULL DEFAULT now(),
+    end_time    timestamptz
+);
+
+ALTER TABLE dba.restore_logs
+    ADD COLUMN IF NOT EXISTS start_time   timestamptz DEFAULT now(),
+    ADD COLUMN IF NOT EXISTS step         text,          -- PRECHECK/DUMP/PREPARE/RESTORE/ANALYZE/VALIDATE/SWAP/DONE
+    ADD COLUMN IF NOT EXISTS source       text,          -- host:port/db (replica mı primary mi görülür)
+    ADD COLUMN IF NOT EXISTS run_host     text,          -- script'in çalıştığı node
+    ADD COLUMN IF NOT EXISTS restore_mode text,          -- swap / drop
+    ADD COLUMN IF NOT EXISTS duration_sec integer,
+    ADD COLUMN IF NOT EXISTS src_db_size  bigint,
+    ADD COLUMN IF NOT EXISTS dump_size    bigint,
+    ADD COLUMN IF NOT EXISTS log_file     text;
+
+CREATE INDEX IF NOT EXISTS restore_logs_target_start_idx
+    ON dba.restore_logs (target_db, start_time DESC);
+
+-- Son çalışmaları izlemek için
+CREATE OR REPLACE VIEW dba.v_restore_logs AS
+SELECT id, target_db, status, step, restore_mode, source, run_host,
+       start_time, end_time,
+       make_interval(secs => duration_sec)  AS duration,
+       pg_size_pretty(src_db_size)          AS src_db_size,
+       pg_size_pretty(dump_size)            AS dump_size,
+       details, log_file
+  FROM dba.restore_logs
+ ORDER BY id DESC;
+
+-- Takılı kalmış (24 saattir STARTED/RUNNING) kayıtlar için örnek kontrol:
+-- SELECT * FROM dba.v_restore_logs
+--  WHERE status IN ('STARTED','RUNNING') AND start_time < now() - interval '24 hours';
