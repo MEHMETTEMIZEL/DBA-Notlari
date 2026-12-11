@@ -60,7 +60,8 @@ DISK_FREE_RATIO="1.0"               # Dump dizininde (kaynak DB boyutu x oran) k
 
 DUMP_JOBS=2                         # pg_dump paralellik (kaynak replica'daki yük)
 RESTORE_JOBS=4                      # pg_restore paralellik (hedef cluster'daki yük)
-DUMP_COMPRESS="gzip:5"              # pg_dump -Z değeri (ör. zstd:3, lz4, gzip:5)
+DUMP_COMPRESS="5"                   # pg_dump -Z: 0-9 gzip seviyesi (her sürümde çalışır).
+                                    # PG16+ ise "zstd:3" / "lz4" de kullanılabilir
 RESTORE_EXTRA_OPTS=""               # Ör: "--no-owner --role=testdb"  "--no-comments"
 RUN_ANALYZE=1                       # Restore sonrası istatistik toplansın mı
 VALIDATE_OBJECTS=1                  # Kaynak/hedef nesne sayıları karşılaştırılsın mı
@@ -394,6 +395,7 @@ fi
 
 # pg_dump sürümü kaynak sunucudan eski olamaz
 dump_major=$("$PG_DUMP" --version | grep -Eo '[0-9]+' | head -n1)
+info "pg_dump: $PG_DUMP ($("$PG_DUMP" --version))"
 (( dump_major >= src_major )) || fail "pg_dump sürümü ($dump_major) kaynak sunucudan ($src_major) eski"
 
 # Disk alanı
