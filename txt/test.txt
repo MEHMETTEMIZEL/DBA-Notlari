@@ -1,0 +1,581 @@
+#!/bin/bash
+# =============================================================================
+# testDB günlük senkronizasyonu: Kaynak Patroni cluster  ->  Hedef Patroni cluster
+# PostgreSQL 18 | Çalıştıran kullanıcı: postgres | RHEL 8 / RHEL 9
+#
+# - Hedef cluster'ın TEK bir node'unda cron ile çalışır. Tüm bağlantılar cluster
+#   VIP/HAProxy üzerinden yapılır; script'in çalıştığı node'un leader ya da replica
+#   olması önemli değildir.
+# - Dump, canlı primary'ye yük bindirmemek için varsayılan olarak kaynak
+#   cluster'ın REPLICA portundan alınır.
+# - "swap" modunda veri geçici bir veritabanına yüklenir, doğrulanır ve ancak
+#   her şey başarılıysa saniyeler içinde eski veritabanıyla yer değiştirilir.
+#   Herhangi bir hata olursa mevcut hedef veritabanına dokunulmaz.
+# - Her adım hem dosyaya hem de admin.dba.restore_logs tablosuna loglanır,
+#   hata durumunda mail atılır.
+#
+# İşletim sisteminden bağımsızlık:
+# - bash, coreutils, util-linux, findutils, grep, sed, gawk, mailx ve PGDG
+#   PostgreSQL 18 client paketleri kullanılır (RHEL 8 ve 9'da aynı davranır).
+# - Mail standart "mailx -s" ile atılır (RHEL 8 mailx / RHEL 9 s-nail ortak sözdizimi).
+# - PATH sabitlenir, PostgreSQL binary'leri tam yolla çağrılır (sisteme başka bir
+#   PostgreSQL sürümü kurulsa bile PG 18 araçları kullanılır), ortamdaki PG*
+#   değişkenleri ve ~/.psqlrc yok sayılır.
+#
+# Tüm ayarlar aşağıdaki "AYARLAR" bölümündedir.
+# =============================================================================
+set -Eeuo pipefail
+umask 077
+IFS=$' \t\n'
+
+# ============================== AYARLAR ======================================
+PG_BIN="/usr/pgsql-18/bin"          # PGDG PostgreSQL 18 binary dizini
+
+SRC_HOST="1.4.6.1"                  # Kaynak cluster VIP
+SRC_PORT="5001"                     # Kaynak REPLICA portu (HAProxy) -> canlıya yük yok
+SRC_PRIMARY_PORT="5000"             # Kaynak PRIMARY portu (sadece fallback için)
+ALLOW_PRIMARY_FALLBACK=0            # 1: replica erişilemezse primary'den dump al
+SRC_USER="postgres"
+SRC_DB="testdb"
+
+TGT_HOST="1.1.5.1"                  # Hedef cluster VIP (leader'a gider)
+TGT_PORT="5000"
+TGT_USER="postgres"
+TGT_DB="testdb"
+TGT_DB_OWNER="testdb"               # Hedef veritabanının sahibi olan rol
+TRACK_DB="admin"                    # dba.restore_logs tablosunun olduğu DB (yoksa sadece dosyaya loglanır)
+MAINT_DB="postgres"                 # CREATE/DROP/RENAME ve kontroller için bağlanılan DB
+
+RESTORE_MODE="swap"                 # swap: geçici DB'ye yükle + doğrula + yer değiştir
+                                    # drop: önce sil sonra yükle (eski davranış, 1x disk)
+KEEP_OLD_DB=0                       # swap modunda 1: bir önceki kopya <db>_old olarak saklanır
+
+DUMP_DIR="/u01/dump"
+LOG_DIR="/u01/dump/logs"
+LOCK_FILE="/u01/dump/scripts/.testdb_sync.lock"
+KEEP_DUMP=0                         # 1: başarılı çalışmadan sonra dump silinmez
+DUMP_RETENTION_DAYS=3               # Bu günden eski dump dizinleri silinir
+LOG_RETENTION_DAYS=30               # Bu günden eski log dosyaları silinir
+DISK_FREE_RATIO="1.0"               # Dump dizininde (kaynak DB boyutu x oran) kadar boş yer şart
+
+DUMP_JOBS=2                         # pg_dump paralellik (kaynak replica'daki yük)
+RESTORE_JOBS=4                      # pg_restore paralellik (hedef cluster'daki yük)
+DUMP_COMPRESS="gzip:5"              # pg_dump -Z değeri (ör. zstd:3, lz4, gzip:5)
+RESTORE_EXTRA_OPTS=""               # Ör: "--no-owner --role=testdb"  "--no-comments"
+RUN_ANALYZE=1                       # Restore sonrası istatistik toplansın mı
+VALIDATE_OBJECTS=1                  # Kaynak/hedef nesne sayıları karşılaştırılsın mı
+POST_RESTORE_SQL_FILE=""            # Swap sonrası hedef DB'de çalışacak SQL (GRANT vb.)
+
+NICE_LEVEL=10                       # Lokal pg_dump/pg_restore süreçleri için CPU önceliği
+IONICE_CLASS=2; IONICE_LEVEL=7      # Lokal disk I/O önceliği (best-effort, en düşük)
+
+# Mail: standart mailx komutu ile (lokal postfix/sendmail üzerinden)
+MAIL_TO="dba-ekibi@firma.com.tr"    # Boşluk veya virgülle birden fazla adres
+MAIL_FROM="pg-sync@firma.com.tr"
+MAIL_ON_SUCCESS=0                   # 1: başarılı çalışmada da mail at
+MAIL_SUBJECT_PREFIX="[PG-SYNC]"
+
+PASS_FILE=""                        # Önerilmez; boşsa ~/.pgpass kullanılır
+# ============================ AYARLAR SONU ===================================
+
+# ----------------------------------------------------------------------------
+# Parametreler
+# ----------------------------------------------------------------------------
+DRY_RUN=0; TEST_MAIL=0
+usage() {
+    cat <<'EOF'
+Kullanım: testdb_sync.sh [--dry-run] [--test-mail]
+  (parametresiz)  Senkronizasyonu çalıştırır (cron bu şekilde çağırır)
+  --dry-run, -n   HİÇBİR ŞEY DEĞİŞTİRMEDEN kontrolleri yapar: kaynak/hedef bağlantısı,
+                  replica/leader rolü, tracking tablosu, owner rolü, pg_dump sürümü,
+                  disk alanı, dizin yetkileri, mail aracı
+  --test-mail     --dry-run ile birlikte: kontrollerin sonunda test maili atar
+  -h, --help      Bu yardımı gösterir
+EOF
+}
+for arg in "$@"; do
+    case "$arg" in
+        -n|--dry-run) DRY_RUN=1 ;;
+        --test-mail)  TEST_MAIL=1 ;;
+        -h|--help)    usage; exit 0 ;;
+        *) echo "Bilinmeyen parametre: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+# ----------------------------------------------------------------------------
+# Ortamdan bağımsız çalışma
+# ----------------------------------------------------------------------------
+# Kullanıcı profilinden/sistemden gelebilecek PG* değişkenlerini (PGHOST, PGPORT,
+# PGSERVICE, PGSSLMODE, PGOPTIONS ...) temizle; davranış sadece bu script'e bağlı olsun.
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep '^PG' || true)
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+export LC_ALL=C                     # Komut çıktıları dil ayarından bağımsız (RHEL 8/9)
+export PGCLIENTENCODING=UTF8        # Türkçe log mesajları tabloya doğru yazılsın
+export PGCONNECT_TIMEOUT=15
+export PGAPPNAME="testdb_sync"
+HOME="${HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}"
+export PGPASSFILE="${HOME}/.pgpass"
+if [[ -n "$PASS_FILE" ]]; then
+    [[ -r "$PASS_FILE" ]] || { echo "Şifre dosyası okunamıyor: $PASS_FILE" >&2; exit 1; }
+    PGPASSWORD="$(<"$PASS_FILE")"; export PGPASSWORD
+fi
+
+PSQL="$PG_BIN/psql"
+PG_DUMP="$PG_BIN/pg_dump"
+PG_RESTORE="$PG_BIN/pg_restore"
+VACUUMDB="$PG_BIN/vacuumdb"
+
+RUN_TS="$(date +%Y%m%d_%H%M%S)_$$"
+RUN_HOST="${HOSTNAME%%.*}"
+LOG_FILE="${LOG_DIR}/testdb_sync_${RUN_TS}.log"
+DUMP_PATH="${DUMP_DIR}/${SRC_DB}_sync_${RUN_TS}.dir"
+RESTORE_ERR="${LOG_DIR}/testdb_sync_${RUN_TS}.restore.err"
+NEW_DB="${TGT_DB}_sync_new"
+OLD_DB="${TGT_DB}_old"
+
+LOG_ID=""
+CURRENT_STEP="INIT"
+SRC_PORT_USED="$SRC_PORT"
+SRC_DB_SIZE=0
+DUMP_SIZE=0
+START_EPOCH=$(date +%s)
+STEP_EPOCH=$START_EPOCH
+NEW_DB_CREATED=0
+CONNECTIONS_BLOCKED=0
+FINISHED=0
+
+mkdir -p "$DUMP_DIR" "$LOG_DIR"
+
+# Etkileşimli değilse (cron) tüm çıktı log dosyasına, terminaldeyse ekrana da.
+if [[ -t 1 ]]; then
+    exec > >(tee -a "$LOG_FILE") 2>&1
+else
+    exec >>"$LOG_FILE" 2>&1
+fi
+
+# ----------------------------------------------------------------------------
+# Yardımcı fonksiyonlar
+# ----------------------------------------------------------------------------
+log()  { printf '%s [%-5s] [%s] %s\n' "$(date '+%F %T')" "$1" "$CURRENT_STEP" "${*:2}"; }
+info() { log INFO "$@"; }
+warn() { log WARN "$@"; }
+
+fmt_dur()   { local s=$1; printf '%02d:%02d:%02d' $((s/3600)) $((s%3600/60)) $((s%60)); }
+fmt_bytes() { numfmt --to=iec --suffix=B "${1:-0}" 2>/dev/null || echo "${1:-0} B"; }
+
+# Hedef cluster'a psql. SQL stdin'den okunur ki -v değişkenleri (:'x', :"x")
+# güvenli şekilde quote edilsin (SQL injection / büyük-küçük harf sorunu yok).
+psql_tgt() { local db=$1; shift; "$PSQL" -X -q -v ON_ERROR_STOP=1 -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$db" "$@"; }
+psql_src() { local db=$1; shift; "$PSQL" -X -q -v ON_ERROR_STOP=1 -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$db" "$@"; }
+
+low_prio() {
+    local cmd=(nice -n "$NICE_LEVEL")
+    command -v ionice >/dev/null && cmd+=(ionice -c "$IONICE_CLASS" -n "$IONICE_LEVEL")
+    "${cmd[@]}" "$@"
+}
+
+step() {
+    local now; now=$(date +%s)
+    [[ "$CURRENT_STEP" != "INIT" ]] && info "Adım tamamlandı ($(fmt_dur $((now - STEP_EPOCH))))"
+    CURRENT_STEP="$1"; STEP_EPOCH=$now
+    info "===== $2 ====="
+    track_update "RUNNING" "$2"
+}
+
+# --- Tracking tablosu (hata olsa bile senkronizasyonu durdurmaz) -------------
+track_start() {
+    LOG_ID=$(psql_tgt "$TRACK_DB" -tA \
+        -v tgt="$TGT_DB" -v src="${SRC_HOST}:${SRC_PORT}/${SRC_DB}" \
+        -v run_host="$RUN_HOST" -v log_file="$LOG_FILE" -v mode="$RESTORE_MODE" <<'SQL' | grep -Eo '^[0-9]+' | head -n1
+INSERT INTO dba.restore_logs (target_db, status, details, step, source, run_host, restore_mode, log_file)
+VALUES (:'tgt', 'STARTED', 'Sync başlatıldı', 'INIT', :'src', :'run_host', :'mode', :'log_file')
+RETURNING id;
+SQL
+    ) || true
+}
+
+track_update() {  # $1=status  $2=details  [$3=final(1/0)]
+    [[ -z "$LOG_ID" ]] && return 0
+    local final=${3:-0} dur=$(( $(date +%s) - START_EPOCH ))
+    psql_tgt "$TRACK_DB" -v id="$LOG_ID" -v status="$1" -v details="$2" -v step="$CURRENT_STEP" \
+        -v final="$final" -v dur="$dur" -v dump_size="$DUMP_SIZE" -v src_size="$SRC_DB_SIZE" \
+        -v src="${SRC_HOST}:${SRC_PORT_USED}/${SRC_DB}" <<'SQL' || warn "Tracking tablosu güncellenemedi (id=$LOG_ID)"
+UPDATE dba.restore_logs
+   SET status          = :'status',
+       details         = :'details',
+       step            = :'step',
+       source          = :'src',
+       duration_sec    = :dur,
+       src_db_size     = NULLIF(:src_size, 0),
+       dump_size       = NULLIF(:dump_size, 0),
+       end_time        = CASE WHEN :final = 1 THEN now() ELSE end_time END
+ WHERE id = :id;
+SQL
+}
+
+# --- Mail (mailx; RHEL 8: mailx paketi, RHEL 9: s-nail paketi) ----------------
+send_mail() {  # $1=konu  $2=gövde
+    [[ -z "$MAIL_TO" ]] && return 0
+    local -a rcpt; IFS=', ' read -r -a rcpt <<<"$MAIL_TO"
+    local body
+    body=$(printf '%s\n\nSunucu      : %s\nKaynak      : %s:%s/%s\nHedef       : %s:%s/%s\nMod         : %s\nTracking id : %s\nSüre        : %s\nLog dosyası : %s\n\n----- Log (son 60 satır) -----\n%s\n' \
+        "$2" "$RUN_HOST" "$SRC_HOST" "$SRC_PORT_USED" "$SRC_DB" "$TGT_HOST" "$TGT_PORT" "$TGT_DB" \
+        "$RESTORE_MODE" "${LOG_ID:-yok}" "$(fmt_dur $(( $(date +%s) - START_EPOCH )))" "$LOG_FILE" \
+        "$(tail -n 60 "$LOG_FILE" 2>/dev/null)")
+    if [[ -s "$RESTORE_ERR" ]]; then
+        body+=$(printf '\n\n----- pg_restore hataları (ilk 40 satır) -----\n%s\n' "$(head -n 40 "$RESTORE_ERR")")
+    fi
+    local subject="$MAIL_SUBJECT_PREFIX $1" mailer="" rc=1
+    for mailer in /usr/sbin/sendmail /usr/lib/sendmail mailx mail; do
+        command -v "$mailer" >/dev/null && break; mailer=""
+    done
+    case "$mailer" in
+        mailx|mail)
+            printf '%s\n' "$body" | LC_ALL=C.UTF-8 timeout 60 "$mailer" -s "$subject" \
+                ${MAIL_FROM:+-r "$MAIL_FROM"} "${rcpt[@]}" && rc=0 ;;
+        */sendmail)
+            { printf 'To: %s\n' "$(IFS=,; echo "${rcpt[*]}")"
+              [[ -n "$MAIL_FROM" ]] && printf 'From: %s\n' "$MAIL_FROM"
+              printf 'Subject: =?UTF-8?B?%s?=\n' "$(printf '%s' "$subject" | base64 -w0)"
+              printf 'MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n\n%s\n' "$body"
+            } | timeout 60 "$mailer" -i ${MAIL_FROM:+-f "$MAIL_FROM"} "${rcpt[@]}" && rc=0 ;;
+        *)  warn "sendmail/mailx/mail bulunamadı, mail gönderilemedi (RHEL 8: dnf install mailx, RHEL 9: dnf install s-nail)"; return 0 ;;
+    esac
+    if (( rc == 0 )); then
+        info "Mail gönderildi ($mailer): ${rcpt[*]} ($1)"
+    else
+        warn "Mail gönderilemedi ($mailer)"
+    fi
+}
+
+# --- Hata / temizlik ------------------------------------------------------------
+cleanup_target_on_failure() {
+    if (( CONNECTIONS_BLOCKED )); then
+        warn "Hedef DB bağlantıları tekrar açılıyor: $TGT_DB"
+        psql_tgt "$MAINT_DB" -v db="$TGT_DB" <<'SQL' || warn "ALLOW_CONNECTIONS geri alınamadı! Elle kontrol edin."
+SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') AS db_exists \gset
+\if :db_exists
+ALTER DATABASE :"db" ALLOW_CONNECTIONS true;
+\endif
+SQL
+    fi
+    if (( NEW_DB_CREATED )) && [[ "$RESTORE_MODE" == "swap" ]]; then
+        warn "Yarım kalan geçici veritabanı siliniyor: $NEW_DB (mevcut $TGT_DB'ye dokunulmadı)"
+        psql_tgt "$MAINT_DB" -v db="$NEW_DB" <<'SQL' || warn "$NEW_DB silinemedi, elle silin."
+DROP DATABASE IF EXISTS :"db" WITH (FORCE);
+SQL
+    fi
+}
+
+fail() {
+    # $(...) içindeki alt kabukta tetiklendiyse sadece çık; asıl işlemi ana kabuk yapar
+    (( BASH_SUBSHELL > 0 )) && exit 1
+    trap - ERR
+    local msg="$1"
+    log ERROR "$msg"
+    if (( DRY_RUN )); then
+        log ERROR "DRY-RUN BAŞARISIZ: yukarıdaki sorunu giderip tekrar deneyin."
+        exit 1
+    fi
+    cleanup_target_on_failure
+    FINISHED=1
+    track_update "FAILED" "[$CURRENT_STEP] $msg" 1
+    local impact="Mevcut hedef veritabanı ($TGT_DB) DEĞİŞTİRİLMEDİ."
+    if [[ "$RESTORE_MODE" == "drop" && "$CURRENT_STEP" =~ ^(PREPARE|RESTORE|ANALYZE|VALIDATE)$ ]]; then
+        impact="DİKKAT: drop modunda hedef veritabanı ($TGT_DB) silinmiş olabilir veya EKSİK/BOZUK durumdadır!"
+    fi
+    [[ -d "$DUMP_PATH" ]] && info "Dump inceleme için saklandı: $DUMP_PATH"
+    send_mail "HATA: $TGT_DB sync başarısız ($RUN_HOST, adım: $CURRENT_STEP)" \
+              "$(printf 'testdb senkronizasyonu BAŞARISIZ oldu.\n\nAdım : %s\nHata : %s\n\n%s' "$CURRENT_STEP" "$msg" "$impact")"
+    exit 1
+}
+
+# shellcheck disable=SC2329  # trap ile çağrılıyor
+on_err() {
+    local rc=$1 line=$2 failed_cmd=$3
+    fail "Beklenmeyen hata: satır $line, çıkış kodu $rc, komut: $failed_cmd"
+}
+trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
+trap '(( FINISHED )) || fail "Script sinyal ile sonlandırıldı"' INT TERM
+
+# ----------------------------------------------------------------------------
+# 0. Kilit ve ön kontroller
+# ----------------------------------------------------------------------------
+info "testdb sync başlıyor. Sunucu=$RUN_HOST  Mod=$RESTORE_MODE  Log=$LOG_FILE"
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    CURRENT_STEP="LOCK"
+    FINISHED=1
+    log ERROR "Önceki çalışma hâlâ devam ediyor (lock: $LOCK_FILE). Bu çalışma atlandı."
+    send_mail "UYARI: $TGT_DB sync atlandı ($RUN_HOST)" "Önceki çalışma hâlâ devam ettiği için bu çalışma başlatılmadı."
+    exit 1
+fi
+
+for b in "$PSQL" "$PG_DUMP" "$PG_RESTORE" "$VACUUMDB"; do
+    [[ -x "$b" ]] || fail "$b bulunamadı veya çalıştırılamıyor (PG_BIN=$PG_BIN)"
+done
+for b in flock timeout numfmt; do
+    command -v "$b" >/dev/null || fail "Gerekli komut bulunamadı: $b"
+done
+[[ "$RESTORE_MODE" =~ ^(swap|drop)$ ]] || fail "Geçersiz RESTORE_MODE: $RESTORE_MODE"
+
+# Hedef: tracking kaydını aç. Açılamazsa hedefe zaten erişim yok demektir.
+psql_tgt "$MAINT_DB" -tAc "SELECT 1" >/dev/null || fail "Hedef cluster'a bağlanılamadı ($TGT_HOST:$TGT_PORT/$MAINT_DB)"
+if (( DRY_RUN )); then
+    info "*** DRY-RUN: hiçbir veritabanında değişiklik yapılmayacak ***"
+    trk=$(psql_tgt "$TRACK_DB" -tA 2>&1 <<'SQL'
+SELECT has_table_privilege('dba.restore_logs', 'INSERT,UPDATE');
+SQL
+) || trk="HATA: $trk"
+    if [[ "$trk" == "t" ]]; then
+        info "Tracking tablosu OK: $TRACK_DB.dba.restore_logs (INSERT/UPDATE yetkisi var)"
+    else
+        warn "Tracking tablosu kullanılamıyor ($TRACK_DB.dba.restore_logs): $trk"
+        warn "Gerçek çalışmada sadece log dosyasına yazılır. admin DB ve dba şemasını oluşturun (README)."
+    fi
+else
+    track_start 2>/dev/null
+fi
+if (( DRY_RUN )); then
+    :
+elif [[ -n "$LOG_ID" ]]; then
+    info "Tracking kaydı açıldı: $TRACK_DB.dba.restore_logs.id=$LOG_ID"
+else
+    warn "Tracking tablosuna yazılamadı ($TRACK_DB.dba.restore_logs yok mu?). Sadece log dosyasına yazılacak; restore_logs.sql'i çalıştırın."
+fi
+
+step PRECHECK "Ön kontroller"
+
+# Hedef VIP gerçekten leader'a mı gidiyor?
+tgt_recovery=$(psql_tgt "$MAINT_DB" -tA -c "SELECT pg_is_in_recovery()")
+[[ "$tgt_recovery" == "f" ]] || fail "Hedef VIP ($TGT_HOST:$TGT_PORT) bir replica'ya gidiyor; yazma yapılamaz"
+
+# Kaynak: önce replica portu, gerekirse primary
+src_check() {
+    psql_src "$SRC_DB" -tA -F'|' -v db="$SRC_DB" <<'SQL'
+SELECT pg_is_in_recovery(),
+       pg_database_size(:'db'),
+       current_setting('server_version_num')::int / 10000,
+       COALESCE(EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp())::int, 0);
+SQL
+}
+if ! src_info=$(src_check 2>&1); then
+    warn "Kaynak replica portuna ($SRC_HOST:$SRC_PORT) bağlanılamadı: $src_info"
+    if (( ALLOW_PRIMARY_FALLBACK )) && [[ "$SRC_PRIMARY_PORT" != "$SRC_PORT" ]]; then
+        SRC_PORT_USED="$SRC_PRIMARY_PORT"
+        warn "Fallback: dump kaynak PRIMARY'den ($SRC_HOST:$SRC_PORT_USED) alınacak (canlıya yük!)"
+        src_info=$(src_check 2>&1) || fail "Kaynak primary'ye de bağlanılamadı: $src_info"
+    else
+        fail "Kaynak cluster'a bağlanılamadı ($SRC_HOST:$SRC_PORT)"
+    fi
+fi
+IFS='|' read -r src_recovery SRC_DB_SIZE src_major src_lag <<<"$src_info"
+info "Kaynak: $SRC_HOST:$SRC_PORT_USED rol=$([[ $src_recovery == t ]] && echo replica || echo PRIMARY) boyut=$(fmt_bytes "$SRC_DB_SIZE") sürüm=$src_major"
+if [[ "$src_recovery" == "t" ]]; then
+    info "Replica son replay'den bu yana geçen süre: ${src_lag}s (kaynakta yazma yoksa yüksek görünebilir)"
+else
+    warn "Dump PRIMARY üzerinden alınıyor. Canlı yükü azaltmak için SRC_PORT replica portu olmalı."
+fi
+
+# pg_dump sürümü kaynak sunucudan eski olamaz
+dump_major=$("$PG_DUMP" --version | grep -Eo '[0-9]+' | head -n1)
+(( dump_major >= src_major )) || fail "pg_dump sürümü ($dump_major) kaynak sunucudan ($src_major) eski"
+
+# Disk alanı
+need=$(awk -v s="$SRC_DB_SIZE" -v r="$DISK_FREE_RATIO" 'BEGIN{printf "%d", s*r}')
+avail=$(df -PB1 "$DUMP_DIR" | awk 'NR==2{print $4}')
+info "Dump dizini boş alan: $(fmt_bytes "$avail"), gereken (tahmini): $(fmt_bytes "$need")"
+(( avail >= need )) || fail "Yetersiz disk alanı: $DUMP_DIR boş=$(fmt_bytes "$avail") gereken=$(fmt_bytes "$need")"
+
+# Hedefte rol mevcut mu?
+owner_ok=$(psql_tgt "$MAINT_DB" -tA -v r="$TGT_DB_OWNER" <<'SQL'
+SELECT count(*) FROM pg_roles WHERE rolname = :'r';
+SQL
+)
+[[ "$owner_ok" == "1" ]] || fail "Hedef cluster'da '$TGT_DB_OWNER' rolü yok"
+
+# Dump dizinine yazılabiliyor mu?
+if ! touch "$DUMP_DIR/.yazma_testi_$$" 2>/dev/null; then fail "Dump dizinine yazılamıyor: $DUMP_DIR"; fi
+rm -f "$DUMP_DIR/.yazma_testi_$$"
+
+# Hedef DB'nin mevcut durumu (bilgi amaçlı)
+tgt_state=$(psql_tgt "$MAINT_DB" -tA -F'|' -v db="$TGT_DB" -v new="$NEW_DB" <<'SQL'
+SELECT coalesce((SELECT pg_size_pretty(pg_database_size(oid)) FROM pg_database WHERE datname = :'db'), 'YOK'),
+       (SELECT count(*) FROM pg_stat_activity WHERE datname = :'db'),
+       EXISTS (SELECT 1 FROM pg_database WHERE datname = :'new');
+SQL
+)
+IFS='|' read -r tgt_size tgt_sessions new_left <<<"$tgt_state"
+info "Hedef $TGT_DB: boyut=$tgt_size, aktif oturum=$tgt_sessions$([[ $new_left == t ]] && echo ", önceki çalışmadan kalan $NEW_DB var (silinip yeniden oluşturulacak)")"
+
+if (( DRY_RUN )); then
+    CURRENT_STEP="MAIL"
+    mailer=""
+    for m in /usr/sbin/sendmail /usr/lib/sendmail mailx mail; do command -v "$m" >/dev/null && { mailer=$m; break; }; done
+    if [[ -n "$mailer" ]]; then info "Mail aracı: $mailer  Alıcı: $MAIL_TO"; else warn "sendmail/mailx/mail bulunamadı: hata maili GİTMEZ"; fi
+    (( TEST_MAIL )) && send_mail "TEST: $TGT_DB sync dry-run ($RUN_HOST)" "Bu bir test mailidir. Dry-run kontrolleri başarılı."
+    CURRENT_STEP="DRYRUN"
+    # shellcheck disable=SC2034
+    FINISHED=1
+    info "DRY-RUN TAMAM: tüm kontroller geçti. Gerçek çalıştırma için parametresiz çalıştırın."
+    exit 0
+fi
+
+# Eski dump/log temizliği
+find "$DUMP_DIR" -maxdepth 1 -name "${SRC_DB}_sync_*.dir" -type d -mtime +"$DUMP_RETENTION_DAYS" -print -exec rm -rf {} + || true
+find "$LOG_DIR" -maxdepth 1 -name 'testdb_sync_*' -type f -mtime +"$LOG_RETENTION_DAYS" -delete || true
+
+# ----------------------------------------------------------------------------
+# 1. Kaynaktan dump
+# ----------------------------------------------------------------------------
+step DUMP "Kaynaktan pg_dump (jobs=$DUMP_JOBS, compress=$DUMP_COMPRESS)"
+if ! low_prio "$PG_DUMP" -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$SRC_DB" \
+        -Fd -j "$DUMP_JOBS" -Z "$DUMP_COMPRESS" -f "$DUMP_PATH"; then
+    fail "pg_dump başarısız oldu (detay için log dosyasına bakın)"
+fi
+DUMP_SIZE=$(du -sb "$DUMP_PATH" | awk '{print $1}')
+toc_count=$("$PG_RESTORE" -l "$DUMP_PATH" | grep -cv '^;') || fail "Dump TOC okunamadı, dump bozuk olabilir"
+info "Dump tamam: $DUMP_PATH  boyut=$(fmt_bytes "$DUMP_SIZE")  TOC nesne sayısı=$toc_count"
+(( toc_count > 0 )) || fail "Dump boş görünüyor (TOC=0)"
+
+# ----------------------------------------------------------------------------
+# 2. Hedef veritabanını hazırla
+# ----------------------------------------------------------------------------
+if [[ "$RESTORE_MODE" == "swap" ]]; then
+    LOAD_DB="$NEW_DB"
+    step PREPARE "Geçici hedef veritabanı oluşturuluyor: $NEW_DB"
+    psql_tgt "$MAINT_DB" -v db="$NEW_DB" -v owner="$TGT_DB_OWNER" <<'SQL'
+DROP DATABASE IF EXISTS :"db" WITH (FORCE);
+CREATE DATABASE :"db" WITH OWNER = :"owner" TEMPLATE = template0;
+SQL
+    NEW_DB_CREATED=1
+else
+    LOAD_DB="$TGT_DB"
+    step PREPARE "Hedef veritabanı siliniyor ve yeniden oluşturuluyor: $TGT_DB"
+    psql_tgt "$MAINT_DB" -v db="$TGT_DB" -v owner="$TGT_DB_OWNER" <<'SQL'
+DROP DATABASE IF EXISTS :"db" WITH (FORCE);
+CREATE DATABASE :"db" WITH OWNER = :"owner" TEMPLATE = template0;
+SQL
+fi
+
+# ----------------------------------------------------------------------------
+# 3. Restore
+# ----------------------------------------------------------------------------
+step RESTORE "pg_restore -> $LOAD_DB (jobs=$RESTORE_JOBS)"
+: >"$RESTORE_ERR"
+# shellcheck disable=SC2086
+if ! low_prio "$PG_RESTORE" -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
+        -j "$RESTORE_JOBS" $RESTORE_EXTRA_OPTS "$DUMP_PATH" 2>"$RESTORE_ERR"; then
+    err_cnt=$(grep -c 'error:' "$RESTORE_ERR" || true)
+    sed 's/^/    /' "$RESTORE_ERR" | head -n 100
+    fail "pg_restore $err_cnt hata ile bitti (tamamı: $RESTORE_ERR)"
+fi
+if [[ -s "$RESTORE_ERR" ]]; then
+    warn "pg_restore uyarı mesajları:"; sed 's/^/    /' "$RESTORE_ERR" | head -n 50
+fi
+
+# ----------------------------------------------------------------------------
+# 4. İstatistik (pg_restore ANALYZE yapmaz; yapılmazsa ilk sorgular yavaş olur)
+# ----------------------------------------------------------------------------
+if (( RUN_ANALYZE )); then
+    step ANALYZE "vacuumdb --analyze-only -> $LOAD_DB"
+    low_prio "$VACUUMDB" -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
+        --analyze-only -j "$RESTORE_JOBS" -q || fail "ANALYZE başarısız"
+fi
+
+# ----------------------------------------------------------------------------
+# 5. Doğrulama: şema/nesne tipi bazında nesne sayıları kaynak ile aynı mı?
+#    (Katalog sorgusu, kaynağa yük bindirmez.)
+# ----------------------------------------------------------------------------
+OBJ_SQL="SELECT n.nspname || ' ' || c.relkind::text || ' ' || count(*)
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+   AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'
+ GROUP BY n.nspname, c.relkind ORDER BY 1"
+if (( VALIDATE_OBJECTS )); then
+    step VALIDATE "Kaynak ve hedef nesne sayıları karşılaştırılıyor"
+    src_obj=$(psql_src "$SRC_DB" -tA -c "$OBJ_SQL")
+    tgt_obj=$(psql_tgt "$LOAD_DB" -tA -c "$OBJ_SQL")
+    if [[ "$src_obj" != "$tgt_obj" ]]; then
+        echo "    Sadece kaynakta:"; comm -23 <(sort <<<"$src_obj") <(sort <<<"$tgt_obj") | sed 's/^/      /'
+        echo "    Sadece hedefte:";  comm -13 <(sort <<<"$src_obj") <(sort <<<"$tgt_obj") | sed 's/^/      /'
+        fail "Kaynak ve hedef nesne sayıları farklı"
+    fi
+    info "Nesne sayıları eşleşti ($(wc -l <<<"$src_obj") şema/tip grubu)"
+fi
+
+# ----------------------------------------------------------------------------
+# 6. Swap: eski DB'yi kenara al, yenisini yerine koy (tek transaction)
+# ----------------------------------------------------------------------------
+if [[ "$RESTORE_MODE" == "swap" ]]; then
+    step SWAP "$NEW_DB -> $TGT_DB yer değiştirme"
+    tgt_exists=$(psql_tgt "$MAINT_DB" -tA -v db="$TGT_DB" <<'SQL'
+SELECT count(*) FROM pg_database WHERE datname = :'db';
+SQL
+)
+    psql_tgt "$MAINT_DB" -v old="$OLD_DB" <<'SQL'
+DROP DATABASE IF EXISTS :"old" WITH (FORCE);
+SQL
+    if [[ "$tgt_exists" == "1" ]]; then
+        CONNECTIONS_BLOCKED=1
+        psql_tgt "$MAINT_DB" -v db="$TGT_DB" <<'SQL'
+ALTER DATABASE :"db" ALLOW_CONNECTIONS false;
+SELECT set_config('sync.db', :'db', false);
+SELECT count(pg_terminate_backend(pid)) AS terminated
+  FROM pg_stat_activity WHERE datname = :'db' AND pid <> pg_backend_pid() \gset
+\echo Sonlandırılan oturum sayısı: :terminated
+DO $$
+BEGIN
+  FOR i IN 1..30 LOOP
+    EXIT WHEN NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_setting('sync.db'));
+    PERFORM pg_sleep(1);
+  END LOOP;
+END $$;
+SQL
+        psql_tgt "$MAINT_DB" -1 -v db="$TGT_DB" -v new="$NEW_DB" -v old="$OLD_DB" <<'SQL'
+ALTER DATABASE :"db"  RENAME TO :"old";
+ALTER DATABASE :"new" RENAME TO :"db";
+SQL
+        CONNECTIONS_BLOCKED=0
+        NEW_DB_CREATED=0
+        if (( KEEP_OLD_DB )); then
+            info "Önceki kopya $OLD_DB olarak saklandı (bağlantıya kapalı)"
+        else
+            psql_tgt "$MAINT_DB" -v old="$OLD_DB" <<'SQL' || warn "$OLD_DB silinemedi, elle silin"
+DROP DATABASE IF EXISTS :"old" WITH (FORCE);
+SQL
+        fi
+    else
+        psql_tgt "$MAINT_DB" -v db="$TGT_DB" -v new="$NEW_DB" <<'SQL'
+ALTER DATABASE :"new" RENAME TO :"db";
+SQL
+        NEW_DB_CREATED=0
+    fi
+    info "Yer değiştirme tamamlandı"
+fi
+
+if [[ -n "$POST_RESTORE_SQL_FILE" ]]; then
+    step POSTSQL "Post-restore SQL: $POST_RESTORE_SQL_FILE"
+    psql_tgt "$TGT_DB" -v db="$TGT_DB" -f "$POST_RESTORE_SQL_FILE" || fail "Post-restore SQL başarısız"
+fi
+
+# ----------------------------------------------------------------------------
+# 7. Bitiş
+# ----------------------------------------------------------------------------
+step DONE "Tamamlandı"
+if (( KEEP_DUMP )); then
+    info "Dump saklandı: $DUMP_PATH"
+else
+    rm -rf "$DUMP_PATH"
+fi
+[[ -s "$RESTORE_ERR" ]] || rm -f "$RESTORE_ERR"
+
+total=$(fmt_dur $(( $(date +%s) - START_EPOCH )))
+summary="Sync başarılı. Süre=$total, kaynak=$(fmt_bytes "$SRC_DB_SIZE"), dump=$(fmt_bytes "$DUMP_SIZE"), kaynak port=$SRC_PORT_USED"
+# shellcheck disable=SC2034  # INT/TERM trap'i okur
+FINISHED=1
+track_update "SUCCESS" "$summary" 1
+info "$summary"
+(( MAIL_ON_SUCCESS )) && send_mail "OK: $TGT_DB sync başarılı ($RUN_HOST)" "$summary"
+exit 0
