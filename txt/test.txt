@@ -120,6 +120,15 @@ if [[ -n "$PASS_FILE" ]]; then
     PGPASSWORD="$(<"$PASS_FILE")"; export PGPASSWORD
 fi
 
+check_pgpass() {
+    [[ -n "${PGPASSWORD:-}" ]] && return 0
+    if [[ ! -f "$PGPASSFILE" ]]; then
+        echo "UYARI: $PGPASSFILE yok. VIP (TCP) bağlantıları şifre ister; script şifre sormaz, bağlantı hata verir." >&2
+    elif [[ "$(stat -c %a "$PGPASSFILE")" != "600" && "$(stat -c %a "$PGPASSFILE")" != "400" ]]; then
+        echo "UYARI: $PGPASSFILE izni $(stat -c %a "$PGPASSFILE"); libpq bu dosyayı YOK SAYAR. Düzeltin: chmod 600 $PGPASSFILE" >&2
+    fi
+}
+
 PSQL="$PG_BIN/psql"
 PG_DUMP="$PG_BIN/pg_dump"
 PG_RESTORE="$PG_BIN/pg_restore"
@@ -165,8 +174,8 @@ fmt_bytes() { numfmt --to=iec --suffix=B "${1:-0}" 2>/dev/null || echo "${1:-0} 
 
 # Hedef cluster'a psql. SQL stdin'den okunur ki -v değişkenleri (:'x', :"x")
 # güvenli şekilde quote edilsin (SQL injection / büyük-küçük harf sorunu yok).
-psql_tgt() { local db=$1; shift; "$PSQL" -X -q -v ON_ERROR_STOP=1 -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$db" "$@"; }
-psql_src() { local db=$1; shift; "$PSQL" -X -q -v ON_ERROR_STOP=1 -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$db" "$@"; }
+psql_tgt() { local db=$1; shift; "$PSQL" -w -X -q -v ON_ERROR_STOP=1 -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$db" "$@"; }
+psql_src() { local db=$1; shift; "$PSQL" -w -X -q -v ON_ERROR_STOP=1 -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$db" "$@"; }
 
 low_prio() {
     local cmd=(nice -n "$NICE_LEVEL")
@@ -302,6 +311,7 @@ trap '(( FINISHED )) || fail "Script sinyal ile sonlandırıldı"' INT TERM
 # 0. Kilit ve ön kontroller
 # ----------------------------------------------------------------------------
 info "testdb sync başlıyor. Sunucu=$RUN_HOST  Mod=$RESTORE_MODE  Log=$LOG_FILE"
+check_pgpass
 
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
@@ -430,7 +440,7 @@ find "$LOG_DIR" -maxdepth 1 -name 'testdb_sync_*' -type f -mtime +"$LOG_RETENTIO
 # 1. Kaynaktan dump
 # ----------------------------------------------------------------------------
 step DUMP "Kaynaktan pg_dump (jobs=$DUMP_JOBS, compress=$DUMP_COMPRESS)"
-if ! low_prio "$PG_DUMP" -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$SRC_DB" \
+if ! low_prio "$PG_DUMP" -w -h "$SRC_HOST" -p "$SRC_PORT_USED" -U "$SRC_USER" -d "$SRC_DB" \
         -Fd -j "$DUMP_JOBS" -Z "$DUMP_COMPRESS" -f "$DUMP_PATH"; then
     fail "pg_dump başarısız oldu (detay için log dosyasına bakın)"
 fi
@@ -465,7 +475,7 @@ fi
 step RESTORE "pg_restore -> $LOAD_DB (jobs=$RESTORE_JOBS)"
 : >"$RESTORE_ERR"
 # shellcheck disable=SC2086
-if ! low_prio "$PG_RESTORE" -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
+if ! low_prio "$PG_RESTORE" -w -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
         -j "$RESTORE_JOBS" $RESTORE_EXTRA_OPTS "$DUMP_PATH" 2>"$RESTORE_ERR"; then
     err_cnt=$(grep -c 'error:' "$RESTORE_ERR" || true)
     sed 's/^/    /' "$RESTORE_ERR" | head -n 100
@@ -480,7 +490,7 @@ fi
 # ----------------------------------------------------------------------------
 if (( RUN_ANALYZE )); then
     step ANALYZE "vacuumdb --analyze-only -> $LOAD_DB"
-    low_prio "$VACUUMDB" -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
+    low_prio "$VACUUMDB" -w -h "$TGT_HOST" -p "$TGT_PORT" -U "$TGT_USER" -d "$LOAD_DB" \
         --analyze-only -j "$RESTORE_JOBS" -q || fail "ANALYZE başarısız"
 fi
 
