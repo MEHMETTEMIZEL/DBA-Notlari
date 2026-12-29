@@ -9,6 +9,7 @@ Kullanım:  python3 tests/run_tests.py
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -243,6 +244,73 @@ def plan_scenario_log():
     return "\n".join(L) + "\n"
 
 
+def realistic_log(prefix_style="kv"):
+    """Sahadaki bir raporu taklit eden uydurma log (isimler uydurma).
+    prefix_style: kv -> 'user=x,db=y,app=..'  |  plain -> '%u %d' (tahmin edilemez, --prefix gerekir)"""
+    L = []
+
+    def w(ts, pid, user, db, level, msg):
+        if prefix_style == "kv":
+            who = "user=%s,db=%s,app=JDBC Driver,client=10.1.2.3" % (user, db)
+        else:
+            who = "%s %s" % (user, db)
+        L.append("2026-12-10 %s.120 +03 [%d] %s %s:  %s" % (ts, pid, who, level, msg))
+
+    Q1 = ("SELECT a.id, a.amount FROM payment_tx a JOIN account c ON c.id = a.account_id "
+          "LEFT JOIN wallet_audit wa_1 ON wa_1.tx_id = a.id WHERE a.status = 'NEW' AND wa_1.ref_no IS NULL ORDER BY a.id")
+    for i in range(30):
+        ts = "%02d:%02d:%02d" % (1 + i // 6, (i * 7) % 60, i)
+        w(ts, 2000 + i, "risk_app", "riskdb", "LOG", "duration: 13%02d.000 ms  statement: %s" % (i, Q1))
+        w(ts, 2000 + i, "risk_app", "riskdb", "LOG", "duration: 13%02d.000 ms  plan:" % i)
+        L += ["\tQuery Text: " + Q1,
+              "\tMerge Join  (cost=10.00..9000.00 rows=1 width=16) (actual time=5.0..1350.0 rows=240242 loops=1)",
+              "\t  Merge Cond: (c.id = a.account_id)",
+              "\t  ->  Index Only Scan using account_pkey on account c  (cost=0.43..500.00 rows=90000 width=8) (actual time=0.02..90.0 rows=90000 loops=1)",
+              "\t        Heap Fetches: 82173",
+              "\t  ->  Hash Join  (cost=5.00..8000.00 rows=1 width=16) (actual time=4.0..1100.0 rows=240242 loops=1)",
+              "\t        Hash Cond: (a.id = wa_1.tx_id)",
+              "\t        Filter: (wa_1.ref_no IS NULL)",
+              "\t        Rows Removed by Filter: 1200",
+              "\t        ->  Seq Scan on payment_tx a  (cost=0.00..4000.00 rows=250000 width=16) (actual time=0.01..300.0 rows=241442 loops=1)",
+              "\t              Filter: ((status)::text = 'NEW'::text)",
+              "\t        ->  Hash  (cost=2.00..2.00 rows=1200 width=16) (actual time=1.0..1.0 rows=1200 loops=1)",
+              "\t              ->  Seq Scan on wallet_audit wa_1  (cost=0.00..2.00 rows=1200 width=16) (actual time=0.01..0.5 rows=1200 loops=1)"]
+    Q2 = ("SELECT m.merchant_id, m.bank_code FROM merchant_member m WHERE (m.geocode_latitude IS NULL OR m.geocode_longitude IS NULL) "
+          "AND m.country_code = 'TR'")
+    for i in range(11):
+        ts = "%02d:%02d:00" % (2 + i, 15)
+        w(ts, 3000 + i, "geo_batch", "riskdb", "LOG", "duration: 236%02d.000 ms  statement: %s" % (i, Q2))
+        w(ts, 3000 + i, "geo_batch", "riskdb", "LOG", "duration: 236%02d.000 ms  plan:" % i)
+        L += ["\tQuery Text: " + Q2,
+              "\tSeq Scan on merchant_member m  (cost=0.00..900000.00 rows=17784 width=24) (actual time=8000.0..23600.0 rows=2 loops=1)",
+              "\t  Filter: (((geocode_latitude IS NULL) OR (geocode_longitude IS NULL)) AND ((country_code)::text = 'TR'::text))",
+              "\t  Rows Removed by Filter: 23194410",
+              "\t  Buffers: shared hit=1000 read=480000"]
+    Q3 = "SELECT * FROM card_event e JOIN card k ON k.id = e.card_id WHERE e.card_id = 77 AND e.created_at > now() - interval '1 day'"
+    for i in range(16):
+        slow = i % 2 == 1
+        ts = "%02d:%02d:00" % (1 + i // 2, 5 + (i % 2) * 30)
+        w(ts, 4000 + i, "card_app", "carddb", "LOG", "duration: %d.000 ms  plan:" % (1120 if slow else 680))
+        idx = "ix_card_event_card_id" if not slow else "ix_card_event_created_at"
+        L += ["\tQuery Text: " + Q3,
+              "\tNested Loop  (cost=1.00..500.00 rows=50 width=64) (actual time=0.5..%d.0 rows=40 loops=1)" % (1100 if slow else 670),
+              "\t  ->  Index Scan using %s on card_event e  (cost=0.43..300.00 rows=50 width=48) (actual time=0.1..600.0 rows=40 loops=1)" % idx,
+              "\t        Index Cond: (card_id = 77)" if not slow else "\t        Index Cond: (created_at > (now() - '1 day'::interval))",
+              "\t  ->  Index Scan using card_pkey on card k  (cost=0.29..4.00 rows=1 width=16) (actual time=0.01..0.01 rows=1 loops=40)",
+              "\t        Index Cond: (id = e.card_id)"]
+    Q4 = "SELECT bank_code, sum(amount) FROM settlement_line GROUP BY bank_code"
+    for i, ms in enumerate((810000, 420000, 300000, 330000, 300000)):
+        w("0%d:30:00" % (3 + i), 5000 + i, "report_ro", "dwh", "LOG", "duration: %d.000 ms  statement: %s" % (ms, Q4))
+    for i in range(12):
+        w("06:%02d:00" % i, 6000 + i, "report_ro", "dwh", "LOG",
+          'temporary file: path "base/pgsql_tmp/pgsql_tmp6%03d.0", size %d' % (i, 150000000 + i * 1000000))
+        L.append("2026-12-10 06:%02d:00.120 +03 [%d] %s STATEMENT:  %s" % (
+            i, 6000 + i, ("user=report_ro,db=dwh,app=psql,client=10.1.2.4" if prefix_style == "kv" else "report_ro dwh"), Q4))
+    for i in range(8):
+        w("07:%02d:00" % i, 7000 + i, "risk_app", "riskdb", "ERROR", "canceling statement due to statement timeout")
+    return "\n".join(L) + "\n"
+
+
 def test_advisor(rel, facts, expect, title):
     print("\n[%s]" % title)
     mod = load(rel)
@@ -372,6 +440,66 @@ def main():
         h = open(out, encoding="utf-8").read() if rc == 0 else ""
         check("HTML: plan ve kullanıcı bölümleri", rc == 0 and "Sorgu Planları" in h and "Kullanıcı Bazında Hatalar" in h
               and "Eski (hızlı) plana dönüş" in h)
+
+    print("\n[PostgreSQL log v2.1: prefix, uzman teşhisleri, tam metin ve butonlar]")
+    with tempfile.TemporaryDirectory() as d:
+        kv, plain = os.path.join(d, "kv.log"), os.path.join(d, "plain.log")
+        with open(kv, "w", encoding="utf-8") as f:
+            f.write(realistic_log("kv"))
+        with open(plain, "w", encoding="utf-8") as f:
+            f.write(realistic_log("plain"))
+        A = mod.analyze(mod.iter_entries([kv]))
+        check("user=..,db=.. prefix otomatik okundu", mod.parse_problem(A) is None and
+              sorted(A["slow"][[k for k in A["slow"] if "merchant_member" in k][0]]["users"]) == ["geo_batch"])
+        B = mod.analyze(mod.iter_entries([plain]))
+        check("okunamayan prefix uyarı veriyor", mod.parse_problem(B) is not None and
+              any(r[1].startswith("Kullanıcı ve veritabanı adı") for r in mod.recommend(B, False)))
+        C = mod.analyze(mod.iter_entries([plain], "%m [%p] %u %d "))
+        check("--prefix ile okunuyor", mod.parse_problem(C) is None and "risk_app" in C["uerr"])
+        rx = mod.prefix_to_regex("%m [%p] %q%u@%d ")
+        check("prefix regex: %q sonrası opsiyonel", rx.match("2026-12-10 01:00:00.1 +03 [12] ") is not None and
+              rx.match("2026-12-10 01:00:00.1 +03 [12] app@shop ").group("user") == "app")
+
+        def diag(word):
+            P = [P for fp, P in A["plans"].items() if word in fp][0]
+            w = max(P["variants"].values(), key=lambda v: v["max"])
+            return mod.diagnose_plan(w["nodes"], P["query"], mod.role_of(P["users"]), w["max"])
+        dg = diag("wallet_audit")
+        est = [x for x in dg if x[1] == "Satır tahmini hatalı"]
+        check("join tahmin hatası: alt tablolar ANALYZE (yer tutucu yok)",
+              est and "ANALYZE payment_tx, wallet_audit;" in est[0][3] and "<tablo>" not in est[0][3]
+              and "FROM wallet_audit wa_1 WHERE" in est[0][3])
+        check("anti-join kalıbı -> NOT EXISTS önerisi", est and "NOT EXISTS" in est[0][3] and "wa_1.ref_no" in est[0][3])
+        dg = diag("merchant_member")
+        seq = [x for x in dg if x[1] == "Seçici filtreye rağmen Seq Scan"]
+        check("IS NULL OR filtresi -> partial index",
+              seq and "ON merchant_member (country_code)" in seq[0][3] and
+              "WHERE ((geocode_latitude IS NULL) OR (geocode_longitude IS NULL))" in seq[0][3])
+        check("dönen satır oranı okunur", seq and "her 11,597,206 satırda 1" in seq[0][2])
+        check("fazla tahmin -> CREATE STATISTICS (mcv)",
+              any(x[1] == "Satır tahmini hatalı" and "mcv" in x[3] and "geocode_latitude" in x[3] for x in dg))
+        ch = [c for c in mod.plan_changes(A) if "card_event" in c["fp"]][0]
+        hint = mod.composite_hint(ch["best"][1]["nodes"], [v for s2, v in ch["variants"] if v is not ch["best"][1]][0]["nodes"])
+        check("iki index arasında kararsız plan -> bileşik index", hint and "(card_id, created_at)" in hint[3])
+        recs = mod.recommend(A, False)
+        long_q = [r for r in recs if r[1].startswith("Dakikalarca süren sorgu")]
+        check("13.5 dk sorgu KRİTİK ve gerçek rol adıyla", long_q and long_q[0][0] == "KRİTİK" and '"report_ro"' in long_q[0][3])
+        check("öneriler ilgili karta link veriyor", all(r[4] for r in recs if r[1].startswith("Plan teşhisi")))
+        wm = [r for r in recs if "work_mem" in r[1]]
+        check("work_mem önerisi gerçek rol adıyla", wm and "report_ro" in wm[0][1])
+        check("pretty_sql: LEFT JOIN bölünmüyor, tırnak içi korunuyor",
+              mod.pretty_sql("SELECT 1 FROM a LEFT JOIN b ON b.x = a.x WHERE a.s = 'x AND y'") ==
+              "SELECT 1\nFROM a\nLEFT JOIN b ON b.x = a.x\nWHERE a.s = 'x AND y'")
+        out = os.path.join(d, "r.html")
+        rc, msg = run_cli("postgresql/logs/pg_log_report.py", [kv, "-o", out])
+        h = open(out, encoding="utf-8").read() if rc == 0 else ""
+        check("HTML: hızlı geçiş butonları ve hedef kartlar", rc == 0 and "class='jump'" in h and "id='a-recs'" in h
+              and all(("id='%s'" % a[1:]) in h for a in re.findall(r"href='(#[a-z]{2}-[0-9a-f]{10})'", h)))
+        check("HTML: sorgu tam metin (kısaltılmadan)", "settlement_line" in h and " …</code>" not in h and "Kopyala" in h)
+        check("HTML: tam plan ve sorunlu satır işareti", "Rows Removed by Filter: 23194410</mark>" in h)
+        check("HTML: bilinmeyen kullanıcı '?' yazmıyor", not re.search(r"[>\s,]\? \(\d+\)", h) and 'ALTER ROLE &quot;?&quot;' not in h)
+        rc2, msg2 = run_cli("postgresql/logs/pg_log_report.py", [plain, "-o", out, "--prefix", "%m [%p] %u %d "])
+        check("CLI --prefix", rc2 == 0 and "risk_app" in open(out, encoding="utf-8").read())
 
     print("\n[MySQL slow log raporu]")
     mod = load("mysql/logs/mysql_slowlog_report.py")

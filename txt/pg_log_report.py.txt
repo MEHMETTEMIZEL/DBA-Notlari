@@ -34,6 +34,10 @@ Kullanım:
   python3 pg_log_report.py postgresql-Mon.log postgresql-Tue.log.gz -o rapor.html
   python3 pg_log_report.py --since "2026-11-30 08:00" log/*.log
 
+Kullanıcı / veritabanı adı raporda "(bilinmiyor)" görünüyorsa log_line_prefix'inizi verin
+(rapor kullanıcı@db ve user=..,db=.. biçimlerini kendisi tanır, diğerleri için gerekir):
+  python3 pg_log_report.py --prefix "$(psql -Atc 'show log_line_prefix')" postgresql-*.log
+
 Kaynak kullanımı: veritabanına BAĞLANMAZ, sadece dosyayı okur. Tek CPU çekirdeği
 kullanır, bellek birkaç on MB'ı geçmez (dosya satır satır okunur). Ölçüm: 300 MB /
 2,3 milyon satırlık logda ~65 sn (masaüstü CPU). Production DB sunucusunda en düşük
@@ -58,12 +62,13 @@ import argparse
 import collections
 import datetime
 import gzip
+import hashlib
 import html
 import json
 import re
 import sys
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # === REPORT-BEGIN === (tools/sync_common.py ile log raporlarına kopyalanır; burada düzenleyin)
 # --------------------------------------------------------------------------- #
@@ -496,9 +501,90 @@ def parse_ts(s):
     return d
 
 
-def iter_entries(paths):
-    """Satırları olaylara dönüştürür; DETAIL/STATEMENT vb. önceki olaya eklenir."""
+# --------------------------------------------------------------------------- #
+# Kullanıcı / veritabanı ayrıştırma
+#   1) --prefix verilirse: log_line_prefix birebir regex'e çevrilir (en güvenilir yol)
+#   2) verilmezse: yaygın biçimler denenir: user=x,db=y | user=x db=y | x@y | [x]@[y]
+# --------------------------------------------------------------------------- #
+RE_U_KV = re.compile(r"(?:^|[\s\[(,;])(?:user|usr|role|u)\s*[=:]\s*([^\s,;\[\]()@]*)", re.I)
+RE_D_KV = re.compile(r"(?:^|[\s\[(,;])(?:db|database|dbname|d)\s*[=:]\s*([^\s,;\[\]()@]*)", re.I)
+RE_USERDB_BR = re.compile(r"\[([\w.\-]+)\]\s*@\s*\[([\w.\-]+)\]")
+PREFIX_RX = {
+    "p": r"(?P<pid>\d+)",
+    "u": r"(?P<user>[^\s,;@\[\]()]*)",
+    "d": r"(?P<db>[^\s,;@\[\]()]*)",
+    "m": r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?: ?(?:[A-Za-z]{2,5}|[+-]\d{2}(?::?\d{2})?))?",
+    "t": r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?: ?(?:[A-Za-z]{2,5}|[+-]\d{2}(?::?\d{2})?))?",
+    "n": r"\d+(?:\.\d+)?", "l": r"\d+", "c": r"[0-9a-f]+\.[0-9a-f]+", "e": r"[0-9A-Z]{5}",
+    "x": r"\d*", "v": r"[\d/]*", "Q": r"-?\d+", "P": r"\d*",
+}
+PARSE = {}
+
+
+def prefix_to_regex(prefix):
+    """log_line_prefix ('%m [%p] user=%u,db=%d ') -> satır başına uyan regex (pid/user/db grupları)."""
+    out, used, opt, i = [], set(), False, 0
+    while i < len(prefix):
+        ch = prefix[i]
+        if ch != "%":
+            out.append(r"\s*" if ch == " " else re.escape(ch))
+            i += 1
+            continue
+        m = re.match(r"%(-?\d+)?(.)", prefix[i:])
+        if not m:
+            out.append(re.escape(ch))
+            i += 1
+            continue
+        i += m.end()
+        pad, k = m.group(1), m.group(2)
+        if k == "%":
+            out.append("%")
+            continue
+        if k == "q":  # oturumu olmayan süreçlerde (checkpointer vb.) buradan sonrası boş gelir
+            out.append("(?:")
+            opt = True
+            continue
+        rx = PREFIX_RX.get(k, r".*?")
+        g = re.match(r"\(\?P<(\w+)>", rx)
+        if g and g.group(1) in used:
+            rx = "(?:" + rx[len(g.group(0)):]
+        elif g:
+            used.add(g.group(1))
+        out.append((r"\s*" + rx + r"\s*") if pad else rx)
+    if opt:
+        out.append(")?")
+    return re.compile("^" + "".join(out))
+
+
+def guess_user_db(prefix):
+    """Prefix metninden (seviye kelimesinden önceki kısım) kullanıcı ve veritabanı."""
+    u, d = RE_U_KV.search(prefix), RE_D_KV.search(prefix)
+    if u or d:
+        return (u.group(1) if u else None) or None, (d.group(1) if d else None) or None
+    m = RE_USERDB_BR.search(prefix) or RE_USERDB.search(prefix)
+    if m:
+        return m.group(1) or None, m.group(2) or None
+    return None, None
+
+
+def iter_entries(paths, prefix=None):
+    """Satırları olaylara dönüştürür; DETAIL/STATEMENT vb. önceki olaya eklenir.
+    prefix: postgresql.conf'taki log_line_prefix (verilirse kullanıcı/DB/pid birebir okunur)."""
+    prx = prefix_to_regex(prefix) if prefix else None
+    PARSE.clear()
+    PARSE.update({"entries": 0, "client": 0, "client_user": 0, "client_db": 0, "sample": None,
+                  "prefix": prefix, "prefix_miss": 0})
     last = None
+
+    def note(e, pre):
+        PARSE["entries"] += 1
+        if e.level in ("ERROR", "FATAL") or e.msg.startswith("duration:"):
+            PARSE["client"] += 1
+            PARSE["client_user"] += 1 if e.user else 0
+            PARSE["client_db"] += 1 if e.db else 0
+            if PARSE["sample"] is None:
+                PARSE["sample"] = pre.strip()[:160]
+
     for path in paths:
         with open_log(path) as f:
             for line in f:
@@ -517,6 +603,7 @@ def iter_entries(paths):
                     if last:
                         yield last
                     last = e
+                    note(e, "jsonlog")
                     continue
                 m = RE_TS.match(line)
                 if not m:
@@ -539,15 +626,37 @@ def iter_entries(paths):
                 if level in ATTACH and last is not None:
                     last.extra[level] = msg
                     continue
-                prefix = rest[:lm.start()]
-                ud = RE_USERDB.search(prefix)
-                pm = RE_PID.search(prefix)
+                pre = rest[:lm.start()]
+                user = db = pid = None
+                if prx:
+                    pm = prx.match(line)
+                    if pm:
+                        gd = pm.groupdict()
+                        user, db, pid = gd.get("user") or None, gd.get("db") or None, gd.get("pid") or None
+                    else:
+                        PARSE["prefix_miss"] += 1
+                if not prx or not (user or db):
+                    gu, gdb = guess_user_db(pre)
+                    user, db = user or gu, db or gdb
+                if not pid:
+                    pm2 = RE_PID.search(pre)
+                    pid = pm2.group(1) if pm2 else None
                 if last:
                     yield last
-                last = Entry(ts, level, msg, ud.group(1) if ud else None, ud.group(2) if ud else None,
-                             pm.group(1) if pm else None)
+                last = Entry(ts, level, msg, user, db, pid)
+                note(last, pre)
     if last:
         yield last
+
+
+def parse_problem(A):
+    """Kullanıcı/DB logdan okunamadıysa açıklama metni, okunduysa None."""
+    P = A.get("parse") or {}
+    c = P.get("client", 0)
+    if c >= 5 and P.get("client_user", 0) < 0.1 * c:
+        return ("%d istemci olayından (yavaş sorgu / hata) sadece %d tanesinde kullanıcı adı okunabildi. "
+                "Örnek satır başı: '%s'" % (c, P.get("client_user", 0), P.get("sample") or "?"))
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -732,7 +841,7 @@ def analyze(entries, since=None, until=None):
             t[0] += 1
             t[1] += size
             t[2] = max(t[2], size)
-            sizes = A["temp_role"][e.user or "?"]
+            sizes = A["temp_role"][e.user or UNKNOWN]
             if len(sizes) < 20000:
                 sizes.append(size)
             continue
@@ -755,6 +864,7 @@ def analyze(entries, since=None, until=None):
             s[0] += 1
             s[1] += secs
             s[2] += 1 if secs < 1.0 else 0
+    A["parse"] = dict(PARSE)
     return A
 
 
@@ -777,11 +887,11 @@ def record_plan(A, e, ms, body):
     v["n"] += 1
     v["total"] += ms
     v["last"] = e.ts
-    v["users"][e.user or "?"] += 1
+    v["users"][e.user or UNKNOWN] += 1
     if ms >= v["max"]:
-        v["max"], v["nodes"], v["sample"] = ms, nodes, query
-    P["users"][e.user or "?"] += 1
-    P["dbs"][e.db or "?"] += 1
+        v["max"], v["nodes"], v["sample"], v["raw"] = ms, nodes, query, body.strip("\n")[:60000]
+    P["users"][e.user or UNKNOWN] += 1
+    P["dbs"][e.db or UNKNOWN] += 1
     if len(P["seq"]) < 5000:
         P["seq"].append(v["id"])
     mk = e.ts.replace(second=0)
@@ -972,25 +1082,172 @@ def index_sql(rel, cols, kind=""):
     return "CREATE INDEX CONCURRENTLY %s ON %s%s (%s);" % (name, rel, using, body)
 
 
+def _strip_parens(s):
+    """'((a = 1))' -> 'a = 1' ; '(a) AND (b)' olduğu gibi kalır."""
+    s = s.strip()
+    while s.startswith("(") and s.endswith(")"):
+        depth = 0
+        for i, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            if depth == 0 and i < len(s) - 1:
+                return s
+        s = s[1:-1].strip()
+    return s
+
+
+def split_top(expr, word):
+    """Üst seviyede (parantez ve tırnak dışında) AND/OR ile böler."""
+    s = _strip_parens(expr)
+    parts, depth, quoted, start, i = [], 0, False, 0, 0
+    W = " %s " % word
+    while i < len(s):
+        ch = s[i]
+        if ch == "'":
+            quoted = not quoted
+        elif not quoted:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif depth == 0 and s[i:i + len(W)].upper() == W:
+                parts.append(s[start:i])
+                i += len(W)
+                start = i
+                continue
+        i += 1
+    parts.append(s[start:])
+    return [_strip_parens(p) for p in parts if p.strip()]
+
+
+def _unalias(expr, alias):
+    return re.sub(r"\b%s\." % re.escape(alias), "", expr) if alias else expr
+
+
+def subtree_rels(nodes, i):
+    """i. düğümün altındaki tablolar (join düğümünde tahmin hatasının kaynağını göstermek için)."""
+    lvl, out = nodes[i]["lvl"], []
+    for m in nodes[i + 1:]:
+        if m["lvl"] <= lvl:
+            break
+        if m["rel"] and m["rel"] not in out:
+            out.append(m["rel"])
+    return out
+
+
+def ratio_text(ret, total):
+    if total <= 0:
+        return ""
+    if not ret:
+        return "%s satır okundu, hiç satır dönmedi" % "{:,}".format(total)
+    return "%s satır okundu, sadece %s satır döndü (her %s satırda 1)" % (
+        "{:,}".format(total), "{:,}".format(ret), "{:,}".format(max(total // ret, 1)))
+
+
 def index_advice(n):
-    """Düğüm için index önerisi -> (açıklama, SQL) ya da None"""
+    """Düğüm için index önerisi -> (açıklama, SQL) ya da None.
+    Nadir koşullar (IS NULL, OR, boolean) kısmi index'e; eşitlik/aralık sütunları index anahtarına."""
     if not n["rel"]:
         return None
-    c = filter_columns(n["filter"] + " AND " + (n["cond"] if n["type"].startswith("Seq") else ""), n["alias"])
-    if c["funcs"]:
+    expr = n["filter"]
+    if n["type"].startswith("Seq") and n["cond"]:
+        expr = (expr + " AND " + n["cond"]) if expr else n["cond"]
+    if not expr.strip():
+        return None
+    pred, rest = [], []
+    for p in split_top(expr, "AND"):
+        rare = len(split_top(p, "OR")) > 1 or re.search(r"\bIS (?:NOT )?NULL\b|=\s*(?:true|false)\b", p, re.I)
+        (pred if rare and "$" not in p and not re.search(r"\b(?!%s\.)[a-z_]\w*\.[a-z_]\w*" % re.escape(n["alias"] or "~"), p)
+         else rest).append(p)
+    c = filter_columns(" AND ".join(rest), n["alias"]) if rest else filter_columns("", None)
+    rel, short = n["rel"], n["rel"].split(".")[-1]
+    if c["funcs"] and not pred:
         return ("Fonksiyonlu koşul düz index'i kullanamaz; ifade (expression) index gerekir.",
-                "CREATE INDEX CONCURRENTLY ix_%s_expr ON %s (%s);" % (n["rel"].split(".")[-1], n["rel"], c["funcs"][0]))
+                "CREATE INDEX CONCURRENTLY ix_%s_expr ON %s (%s);" % (short, rel, c["funcs"][0]))
     lead_like = [col for col, lead in c["like"] if lead]
-    if lead_like and not c["eq"]:
+    if lead_like and not c["eq"] and not pred:
         return ("'%...' ile başlayan LIKE B-tree index kullanamaz; pg_trgm GIN index gerekir (CREATE EXTENSION pg_trgm).",
-                index_sql(n["rel"], lead_like[:1], "trgm"))
+                index_sql(rel, lead_like[:1], "trgm"))
     cols = c["eq"][:3] + c["rng"][:1] + [col for col, lead in c["like"] if not lead][:1]
+    if pred:
+        where = " AND ".join(("(%s)" % _unalias(p, n["alias"])) if len(split_top(p, "OR")) > 1 else _unalias(p, n["alias"])
+                             for p in pred)
+        if not cols:
+            pc = filter_columns(" AND ".join(pred), n["alias"])
+            cols = (pc["nulls"] + pc["eq"] + pc["rng"])[:1]
+        if not cols:
+            return None
+        name = ("ix_%s_%s_part" % (short, "_".join(re.sub(r"\W+", "_", x).strip("_") for x in cols)))[:63]
+        return ("Koşul nadir satırları seçiyor (IS NULL / OR / boolean). Bu tip koşulu düz B-tree verimli kullanamaz; "
+                "sadece bu satırları içeren küçük bir KISMİ (partial) index hem çok küçük hem çok hızlıdır. "
+                "Dikkat: sorgunun WHERE'i bu koşulu aynen içermeli, yoksa planlayıcı index'i seçemez.",
+                "CREATE INDEX CONCURRENTLY %s ON %s (%s)\n  WHERE %s;" % (name, rel, ", ".join(cols), where))
     if not cols:
         return None
     note = "Eşitlik sütunları önde, aralık sütunu sonda (B-tree kuralı)."
     if any(col for col, lead in c["like"] if not lead):
         note += " Önek LIKE için sütunu text_pattern_ops ile tanımlayın (veritabanı collation'ı C değilse)."
-    return note, index_sql(n["rel"], cols)
+    return note, index_sql(rel, cols)
+
+
+def misestimate(nodes, user):
+    """Satır tahmini hatası teşhisi (en alttaki, tablo adlı düğüm tercih edilir) -> tuple ya da None."""
+    mis = []
+    for i, n in enumerate(nodes):
+        if n["act"] is None or n["act"] + n["est"] < 1000:
+            continue
+        per = max(n["act"], 1)
+        ratio = max(per, n["est"]) / float(max(min(per, n["est"]), 1))
+        if ratio >= 10:
+            mis.append((bool(n["rel"]), n["lvl"], ratio, i, per))
+    if not mis:
+        return None
+    _, _, ratio, i, per = max(mis, key=lambda x: (x[0], x[1], x[2]))
+    n = nodes[i]
+    rels = [n["rel"]] if n["rel"] else subtree_rels(nodes, i)
+    rels = rels or ["<tablo>"]
+    over = n["est"] > per
+    cols = filter_columns(n["filter"] + " " + n["cond"], n["alias"])
+    cl = (cols["eq"] + cols["rng"] + cols["nulls"])[:3]
+    lines = ["ANALYZE %s;" % ", ".join(rels),
+             "SELECT relname, n_live_tup, n_mod_since_analyze, last_analyze, last_autoanalyze",
+             "  FROM pg_stat_user_tables WHERE relname IN (%s);" % ", ".join("'%s'" % r.split(".")[-1] for r in rels)]
+    why = ("%s: planlayıcı %s satır bekledi, gerçekte %s (%d kat %s)%s." % (
+        node_label(n), "{:,}".format(n["est"]), "{:,}".format(per), ratio, "fazla tahmin" if over else "az tahmin",
+        "; filtre: %s" % n["filter"][:160] if n["filter"] else ""))
+    if n["type"] in JOIN_TYPES and re.search(r"\bIS NULL\b", n["filter"]):
+        why += (" Join SONRASI 'IS NULL' filtresi: büyük olasılıkla LEFT JOIN ... WHERE b.x IS NULL kalıbı. "
+                "Planlayıcı bu filtrenin seçiciliğini bilemez; tahmini 1 satıra düşürüp yanlış join sırası seçer.")
+        nm = re.search(r"\b(\w+)\.(\w+) IS NULL", n["filter"])
+        al, col = (nm.group(1), nm.group(2)) if nm else ("b", "kolon")
+        tb = next((m["rel"] for m in nodes[i + 1:] if m["alias"] == al and m["rel"]), None) or "<tablo>"
+        lines += ["",
+                  "-- Kalıcı çözüm: 'eşleşmesi olmayan satırlar' isteniyorsa NOT EXISTS ile yazın. PG bunu Hash Anti Join'e",
+                  "-- çevirir, satır sayısını doğru tahmin eder ve doğru join sırasını seçer:",
+                  "--   ... LEFT JOIN %s %s ON %s.<fk> = a.id  WHERE %s.%s IS NULL" % (tb, al, al, al, col),
+                  "--   =>",
+                  "--   ... WHERE NOT EXISTS (SELECT 1 FROM %s %s WHERE %s.<fk> = a.id)" % (tb, al, al),
+                  "-- Anlam kontrolü: %s.%s NOT NULL bir sütunsa (genelde öyledir) iki yazım birebir aynı sonucu verir." % (al, col),
+                  "-- Sütun NULL olabiliyorsa, LEFT JOIN eşleşen ama %s'u boş satırları da döndürür; o durumda" % col,
+                  "--   NOT EXISTS (SELECT 1 FROM %s %s WHERE %s.<fk> = a.id AND %s.%s IS NOT NULL)  kullanın." % (tb, al, al, al, col)]
+    elif n["est"] <= 1 and not n["rel"]:
+        why += " 1 satır tahmini 'en az 1' alt sınırıdır: planlayıcı gerçek sayıyı hiç bilmiyor demektir."
+    elif n["rel"] and len(cl) >= 2:
+        lines += ["", "-- Sütunlar birbirine bağımlı (örn. enlem/boylam birlikte boş, il-ilçe): planlayıcı her koşulu ayrı",
+                  "-- tahmin edip çarpar ve yanılır. Genişletilmiş istatistik (mcv OR koşullarını da kapsar, PG12+):",
+                  "CREATE STATISTICS st_%s_%s (dependencies, ndistinct, mcv) ON %s FROM %s;" % (
+                      n["rel"].split(".")[-1], "_".join(cl), ", ".join(cl), n["rel"]),
+                  "ANALYZE %s;" % n["rel"]]
+    elif n["rel"] and cl:
+        lines += ["", "-- Dağılımı çarpık sütun için daha ayrıntılı istatistik (varsayılan hedef 100):",
+                  "ALTER TABLE %s ALTER COLUMN %s SET STATISTICS 1000;" % (n["rel"], cl[0]), "ANALYZE %s;" % n["rel"]]
+    if over and n["rel"]:
+        why += " Fazla tahmin, planlayıcıyı index yerine Seq Scan / Hash seçmeye iter."
+    elif not over:
+        why += " Az tahmin edilince Nested Loop seçilir ve iç taraf satır başına tekrar taranır."
+    return ("UYARI", "Satır tahmini hatalı", why, "\n".join(lines))
 
 
 def diagnose_plan(nodes, query, user, ms):
@@ -1010,10 +1267,10 @@ def diagnose_plan(nodes, query, user, ms):
                             (adv[1] + "\n-- " + adv[0]) if adv else "Join koşulundaki iç tablo sütununa index ekleyin."))
             elif n["removed"] >= 10000 and act_total <= max((act_total + n["removed"]) * 0.05, 1):
                 adv = index_advice(n)
-                pct = 100.0 * act_total / max(act_total + n["removed"], 1)
                 out.append(("UYARI", "Seçici filtreye rağmen Seq Scan",
-                            "%s: %s satır okunup %s satırı elendi; dönen satır oranı %%%.2f. Bu seçicilikte (%%5 altı) index taraması genelde çok daha ucuzdur." % (
-                                n["rel"], "{:,}".format(act_total + n["removed"]), "{:,}".format(n["removed"]), pct),
+                            "%s: tablonun tamamı tarandı; %s. Bu kadar seçici bir koşulda index ile birkaç sayfa okumak yeterliydi."
+                            "%s" % (n["rel"], ratio_text(act_total, act_total + n["removed"]),
+                                    " Filtre: %s" % n["filter"][:200] if n["filter"] else ""),
                             (adv[1] + "\n-- " + adv[0]) if adv else "Filter sütunlarına index ekleyin."))
         if n["type"].startswith(("Index Scan", "Index Only Scan", "Bitmap Heap Scan")) and n["removed"] >= 10000 \
                 and act_total <= n["removed"] * 0.1:
@@ -1051,34 +1308,9 @@ def diagnose_plan(nodes, query, user, ms):
             out.append(("ÖNERİ", "Bitmap lossy oldu",
                         "%s blok lossy: work_mem yetmediği için satır yerine sayfa takibi, her satır yeniden kontrol ediliyor." % "{:,}".format(n["lossy"]),
                         "ALTER ROLE \"%s\" SET work_mem = '128MB';" % (user or "<rol>")))
-    # Satır tahmini hatası: hatanın KAYNAĞI genelde en alttaki tarama düğümüdür (üst düğümler hatayı devralır).
-    mis = []
-    for n in nodes:
-        if n["act"] is None or n["act"] + n["est"] < 1000:
-            continue
-        per = max(n["act"], 1)
-        ratio = max(per, n["est"]) / float(max(min(per, n["est"]), 1))
-        if ratio >= 10:
-            mis.append((bool(n["rel"]), n["lvl"], ratio, n, per))
-    if mis:
-        _, _, ratio, n, per = max(mis, key=lambda x: (x[0], x[1], x[2]))
-        rel = n["rel"] or "<tablo>"
-        cols = filter_columns(n["filter"] + " " + n["cond"], n["alias"])
-        cl = (cols["eq"] + cols["rng"])[:3]
-        fix = "ANALYZE %s;\nSELECT n_live_tup, n_mod_since_analyze, last_analyze, last_autoanalyze\n" \
-              "  FROM pg_stat_user_tables WHERE relid = '%s'::regclass;" % (rel, rel)
-        if len(cl) >= 2:
-            fix += "\n-- Sütunlar birbirine bağımlıysa (örn. il-ilçe) planlayıcı seçicilikleri çarpar ve yanılır:\n" \
-                   "CREATE STATISTICS st_%s_%s (dependencies, ndistinct, mcv) ON %s FROM %s;\nANALYZE %s;" % (
-                       rel.split(".")[-1], "_".join(cl), ", ".join(cl), rel, rel)
-        elif cl:
-            fix += "\n-- Dağılımı çarpık sütun için daha ayrıntılı istatistik (varsayılan hedef 100):\n" \
-                   "ALTER TABLE %s ALTER COLUMN %s SET STATISTICS 1000;\nANALYZE %s;" % (rel, cl[0], rel)
-        out.append(("UYARI", "Satır tahmini hatalı",
-                    "%s: planlayıcı %s satır bekledi, gerçekte %s (%d kat%s). Yanlış tahmin yanlış join tipi ve sırasına yol açar "
-                    "(az satır sanılınca Nested Loop seçilir)." % (
-                        node_label(n), "{:,}".format(n["est"]), "{:,}".format(per), ratio,
-                        "; filtre: %s" % n["filter"][:80] if n["filter"] else ""), fix))
+    m = misestimate(nodes, user)
+    if m:
+        out.append(m)
     if nodes and nodes[0]["read"] >= 100000:
         out.append(("ÖNERİ", "Disk okuması ağır (I/O)",
                     "Sorgu %s blok (~%s) diskten/page cache'ten okudu." % ("{:,}".format(nodes[0]["read"]),
@@ -1160,7 +1392,7 @@ def revert_steps(c):
         steps += ["-- 5) Sorgu parametreli (prepared statement). 5 çalıştırmadan sonra PG 'generic plan'a geçebilir;",
                   "--    generic plan parametre değerini bilmediği için çarpık veride kötü plan seçer.",
                   "ALTER ROLE \"%s\" SET plan_cache_mode = force_custom_plan;  -- sadece bu uygulama rolü için" %
-                  (next(iter(bad["users"]), "<rol>")), ""]
+                  (role_of(bad["users"]) or "<rol>"), ""]
     if any("Seq Scan" in d.split("→")[-1] for d in diffs):
         steps += ["-- 6) Index'ten Seq Scan'e dönülmüş. Disk SSD/NVMe ise planlayıcı rastgele okumayı pahalı sanıyor olabilir:",
                   "SHOW random_page_cost;  -- 4 ise SSD için 1.1 önerilir",
@@ -1295,8 +1527,18 @@ def suggest_work_mem(sizes):
 def recommend(A, daily):
     R = []
 
-    def add(sev, title, evidence, action):
-        R.append((sev, title, evidence, action))
+    def add(sev, title, evidence, action, links=None):
+        R.append((sev, title, evidence, action, links or []))
+
+    pp = parse_problem(A)
+    if pp:
+        add("UYARI", "Kullanıcı ve veritabanı adı logdan okunamadı",
+            pp + ". Bu yüzden rapor kullanıcı/rol bazında öneri veremiyor ('(bilinmiyor)' görünür).",
+            "Sunucudaki log_line_prefix değerini alıp rapora verin:\n"
+            "  psql -Atc 'show log_line_prefix'\n"
+            "  python3 pg_log_report.py --prefix \"<çıkan değer>\" postgresql-*.log -o rapor.html\n"
+            "Örnek: --prefix '%m [%p] user=%u,db=%d,app=%a,client=%h '\n"
+            "Prefix'te %u ve %d yoksa ekleyin (reload yeter): ALTER SYSTEM SET log_line_prefix = '%m [%p] %q%u@%d '; SELECT pg_reload_conf();")
 
     labels = collections.Counter(ev[1] for ev in A["events"])
     for label, n in labels.items():
@@ -1398,20 +1640,57 @@ def recommend(A, daily):
     for role, sizes in sorted(A["temp_role"].items(), key=lambda kv: -sum(kv[1]))[:5]:
         if len(sizes) >= 10:
             p90, mb = suggest_work_mem(sizes)
-            add("ÖNERİ", "'%s' rolü için work_mem" % role,
+            known = role != UNKNOWN
+            add("ÖNERİ", ("'%s' rolü için work_mem" % role) if known else "work_mem: temp dosyaya taşan sorgular (rol logdan okunamadı)",
                 "%d temp dosya, toplam %s; %%90'ı %s veya daha küçük." % (len(sizes), fmt_size(sum(sizes)), fmt_size(p90)),
-                "ALTER ROLE \"%s\" SET work_mem = '%dMB';\n"
-                "Global work_mem'i büyütmek yerine sadece bu rol için artırın; değer sorgu başına birden çok kez ayrılabilir, bellek etkisini izleyin." % (role, mb))
+                ("ALTER ROLE \"%s\" SET work_mem = '%dMB';\n" % (role, mb) if known else
+                 "-- Rol bilinmiyor: önce log_line_prefix'i --prefix ile verin (ilk öneri). Geçici olarak veritabanı bazında:\n"
+                 "ALTER DATABASE <db> SET work_mem = '%dMB';\n" % mb) +
+                "Global work_mem'i büyütmek yerine sadece ilgili rol için artırın; değer sorgu başına birden çok kez ayrılabilir, "
+                "eşzamanlı oturum sayısıyla çarpıp RAM'e bakın.", [("Temp dosyalar", "#a-temp")])
 
     total = sum(s["total"] for s in A["slow"].values())
     if total:
         fp, s = max(A["slow"].items(), key=lambda kv: kv[1]["total"])
         share = 100.0 * s["total"] / total
         if share >= 25:
-            add("UYARI", "Tek sorgu kalıbı yavaş sorgu süresinin %%%d'ini oluşturuyor" % share,
-                "%d çalıştırma, toplam %s, ortalama %s: %s" % (s["n"], fmt_ms(s["total"]), fmt_ms(s["total"] / s["n"]), fp[:160]),
-                "Bu sorguyu iyileştirmek en yüksek getiriyi sağlar:\n"
-                "EXPLAIN (ANALYZE, BUFFERS) <örnek sorgu>;  -- Seq Scan, yanlış satır tahmini ve sort/hash diske taşmasına bakın.")
+            links = [("Sorgunun tamamı", "#sq-%s" % qid(fp))]
+            ev = "%d çalıştırma, toplam %s, ortalama %s, en uzun %s; kullanıcı: %s. Sorgu: %s" % (
+                s["n"], fmt_ms(s["total"]), fmt_ms(s["total"] / s["n"]), fmt_ms(s["max"]),
+                ", ".join(sorted(s["users"]))[:80] or UNKNOWN, fp[:160])
+            if fp in A["plans"]:
+                PL = A["plans"][fp]
+                worst = max(PL["variants"].values(), key=lambda v: v["max"])
+                dg = diagnose_plan(worst["nodes"], PL["query"], role_of(PL["users"]), worst["max"])
+                links.append(("Plan ve teşhis", "#pq-%s" % qid(fp)))
+                act = ("Bu sorgunun planı logda var; plandan çıkan teşhis:\n" +
+                       "\n".join("  - %s: %s" % (d[1], d[2][:220]) for d in dg[:3]) +
+                       ("\n\nİlk yapılacak:\n" + dg[0][3] if dg else
+                        "\n  - Planda belirgin sorun yok: süre işlenen satır sayısından geliyor. Sorgunun ne kadar satır "
+                        "döndürdüğüne ve gerçekten gerekip gerekmediğine (sayfalama, önbellek, daha seyrek çalıştırma) bakın.") +
+                       "\n\nÇalışma sıklığı da bir çözüm: %d kez çalışmış; uygulama aynı sonucu tekrar tekrar istiyorsa önbellekleyin." % s["n"])
+            else:
+                act = ("Bu sorguyu iyileştirmek en yüksek getiriyi sağlar. Logdaki gerçek parametrelerle:\n"
+                       "EXPLAIN (ANALYZE, BUFFERS) %s;\n"
+                       "-- Seq Scan, yanlış satır tahmini ve sort/hash diske taşmasına bakın; auto_explain açıksa bu rapor planı da okur."
+                       % (s.get("sample") or fp)[:4000])
+            add("UYARI", "Tek sorgu kalıbı yavaş sorgu süresinin %%%d'ini oluşturuyor" % share, ev, act, links)
+
+    for fp, s in sorted(A["slow"].items(), key=lambda kv: -kv[1]["max"])[:3]:
+        if s["max"] < 60000:
+            break
+        links = [("Sorgunun tamamı", "#sq-%s" % qid(fp))] + ([("Plan ve teşhis", "#pq-%s" % qid(fp))] if fp in A["plans"] else [])
+        add("KRİTİK" if s["max"] >= 600000 else "UYARI", "Dakikalarca süren sorgu: en uzun %s" % fmt_ms(s["max"]),
+            "%d çalıştırma, ortalama %s, en uzun %s; kullanıcı: %s, DB: %s. Sorgu: %s" % (
+                s["n"], fmt_ms(s["total"] / s["n"]), fmt_ms(s["max"]), ", ".join(sorted(s["users"]))[:80] or UNKNOWN,
+                ", ".join(sorted(s["dbs"]))[:60] or UNKNOWN, fp[:160]),
+            "Bu sürede sorgu satır kilitleri tutar, vacuum'un ölü satır temizliğini engeller (xmin) ve replikada çakışma yaratır.\n"
+            "1) Planı varsa 'Plan ve teşhis' butonuna bakın; yoksa gerçek parametrelerle EXPLAIN (ANALYZE, BUFFERS) alın.\n"
+            "2) Rapor/batch işiyse replikaya taşıyın veya yoğun saat dışına alın.\n"
+            "3) Kaçak sorguya karşı rol bazında üst sınır: ALTER ROLE %s SET statement_timeout = '15min';\n"
+            "4) Çalışırken izleyin: SELECT pid, now()-query_start AS sure, wait_event_type, wait_event, state FROM pg_stat_activity\n"
+            "   WHERE state <> 'idle' ORDER BY sure DESC;  (wait_event IO ise disk, Lock ise kilit beklemesi)" % (
+                ('"%s"' % sorted(s["users"])[0]) if s["users"] else "<rol>"), links)
 
     sess = [(k, v) for k, v in A["sessions"].items() if v[0] >= 100 and v[2] / float(v[0]) >= 0.5]
     if sess:
@@ -1455,13 +1734,14 @@ def recommend(A, daily):
                 "İyi plan ort. %s (%d kez, son %s) → yeni plan ort. %s (%d kez, ilk %s). Değişen: %s. Sorgu: %s" % (
                     fmt_ms(b["total"] / b["n"]), b["n"], b["last"].strftime("%m-%d %H:%M"), fmt_ms(l_avg), l["n"],
                     l["first"].strftime("%m-%d %H:%M"), "; ".join(diffs[:3]) or "plan şekli", c["fp"][:140]),
-                steps)
+                steps, [("Plan karşılaştırması", "#pc-%s" % qid(c["fp"]))])
         elif c["switches"] >= 3:
             add("ÖNERİ", "Plan kararsız: aynı sorgu %d plan arasında %d kez gidip geliyor" % (len(c["variants"]), c["switches"]),
                 "Sorgu: %s" % c["fp"][:160],
                 "Sebep genelde parametreye göre değişen seçicilik (çarpık veri) veya generic/custom plan geçişidir.\n"
                 "ALTER ROLE <uygulama_rolü> SET plan_cache_mode = force_custom_plan;\n"
-                "Çarpık sütun için: ALTER TABLE <t> ALTER COLUMN <c> SET STATISTICS 1000; ANALYZE <t>;")
+                "Çarpık sütun için: ALTER TABLE <t> ALTER COLUMN <c> SET STATISTICS 1000; ANALYZE <t>;",
+                [("Plan karşılaştırması", "#pc-%s" % qid(c["fp"]))])
     seen = set()
     regressed = set(c["fp"] for c in plan_changes(A) if c["regressed"])
     ranked = sorted(A["plans"].items(), key=lambda kv: -sum(v["total"] for v in kv[1]["variants"].values()))
@@ -1469,12 +1749,13 @@ def recommend(A, daily):
         if fp in regressed:
             continue  # gerileyen sorgunun yol haritası 'plan değişti' kartında
         worst = max(P["variants"].values(), key=lambda v: v["max"])
-        for sev, title, why, fix in diagnose_plan(worst["nodes"], P["query"], next(iter(worst["users"]), None), worst["max"]):
+        for sev, title, why, fix in diagnose_plan(worst["nodes"], P["query"], role_of(P["users"]), worst["max"]):
             if sev == "ÖNERİ" or (title, fix) in seen or len(seen) >= 6:
                 continue
             seen.add((title, fix))
             add(sev, "Plan teşhisi: %s" % title, "%s En uzun çalıştırma %s, %d kez loglandı. Sorgu: %s" % (
-                why, fmt_ms(worst["max"]), sum(v["n"] for v in P["variants"].values()), fp[:140]), fix)
+                why, fmt_ms(worst["max"]), sum(v["n"] for v in P["variants"].values()), fp[:140]), fix,
+                [("Teşhis ve tam plan", "#pq-%s" % qid(fp))] + ([("Yavaş sorgu kaydı", "#sq-%s" % qid(fp))] if fp in A["slow"] else []))
     for fp, e_med, l_med, jump, sm in sudden_slow(A)[:3]:
         if e_med:
             ev = "Medyan süre %s → %s (yaklaşık %s itibarıyla), %d çalıştırma. Sorgu: %s" % (
@@ -1486,7 +1767,8 @@ def recommend(A, daily):
             "Bu noktada genelde plan değişmiştir (istatistik güncellendi, veri büyüdü, generic plan).\n"
             "1) EXPLAIN (ANALYZE, BUFFERS) ile bugünkü planı alın; logdaki örnek sorguyu kullanın.\n"
             "2) ANALYZE <tablolar>; ve n_mod_since_analyze kontrolü.\n"
-            "3) Kesin teşhis için auto_explain açın (log_min_duration = '500ms'): bu rapor planları karşılaştırır.")
+            "3) Kesin teşhis için auto_explain açın (log_min_duration = '500ms'): bu rapor planları karşılaştırır.",
+            [("Sorgunun tamamı", "#sq-%s" % qid(fp))])
     storms = slow_storms(A)
     if storms:
         ck = sum(1 for x in storms if x[2])
@@ -1584,23 +1866,25 @@ def build_html(A, files, top):
             out[bucket_key(ts, daily)] += v
         return out
 
+    A["_changed"] = set(c["fp"] for c in plan_changes(A))
     lv = A["levels"]
     errs = lv["ERROR"] + lv["FATAL"] + lv["PANIC"]
+    lk = lambda h, x: "<a class='kl' href='%s'>%s</a>" % (h, x)
     crit = sum(1 for ev in A["events"] if ev[2] == "red")
     slow_n = sum(s["n"] for s in A["slow"].values())
     auth_n = sum(A["authfail"].values())
     kpis = "".join([
-        kpi("Kritik olay", crit, status(crit)),
-        kpi("PANIC / FATAL", "%d / %d" % (lv["PANIC"], lv["FATAL"]), status(lv["PANIC"] or lv["FATAL"])),
-        kpi("ERROR", lv["ERROR"], status(lv["ERROR"])),
-        kpi("Yavaş sorgu", slow_n, status(slow_n)),
-        kpi("Deadlock", len(A["deadlocks"]), status(A["deadlocks"])),
-        kpi("Kilit bekleme", sum(l[0] for l in A["locks"].values()), status(A["locks"])),
-        kpi("Başarısız giriş", auth_n, status(auth_n)),
-        kpi("Checkpoint", len(A["ckpt"]), "blu"),
-        kpi("Plan gerilemesi", sum(1 for c in plan_changes(A) if c["regressed"]),
-            status(any(c["regressed"] for c in plan_changes(A)))),
-        kpi("Hata alan kullanıcı", len(A["uerr"]), "org" if A["uerr"] else "grn"),
+        lk("#a-crit", kpi("Kritik olay", crit, status(crit))),
+        lk("#a-err", kpi("PANIC / FATAL", "%d / %d" % (lv["PANIC"], lv["FATAL"]), status(lv["PANIC"] or lv["FATAL"]))),
+        lk("#a-err", kpi("ERROR", lv["ERROR"], status(lv["ERROR"]))),
+        lk("#a-slow", kpi("Yavaş sorgu", slow_n, status(slow_n))),
+        lk("#a-lock", kpi("Deadlock", len(A["deadlocks"]), status(A["deadlocks"]))),
+        lk("#a-lock", kpi("Kilit bekleme", sum(l[0] for l in A["locks"].values()), status(A["locks"]))),
+        lk("#a-sec", kpi("Başarısız giriş", auth_n, status(auth_n))),
+        lk("#a-ckpt", kpi("Checkpoint", len(A["ckpt"]), "blu")),
+        lk("#a-pc", kpi("Plan gerilemesi", sum(1 for c in plan_changes(A) if c["regressed"]),
+                        status(any(c["regressed"] for c in plan_changes(A))))),
+        lk("#a-uerr", kpi("Hata alan kullanıcı", len(A["uerr"]), "org" if A["uerr"] else "grn")),
     ])
     per = "Günlük" if daily else "Saatlik"
     recs = recommend(A, daily)
@@ -1621,7 +1905,8 @@ def build_html(A, files, top):
             slow_db[d] += s["total"] / max(len(s["dbs"]), 1)
     donut2 = svg_donut([(d, CATEGORY[i % len(CATEGORY)],round(v / 1000.0, 1)) for i, (d, v) in enumerate(slow_db.most_common(8))],
                        "sn yavaş sorgu")
-    sections = [("Özet", "<div class='kpis'>%s</div>" % kpis +
+    sections = [("Özet", "<style>%s</style>%s<a class='totop' href='#'>↑ Başa</a>" % (EXTRA_CSS, EXTRA_JS) +
+                 jump_bar(A, recs) + "<div class='kpis'>%s</div>" % kpis +
                  "<div class='grid2'>%s%s</div>" % (card("%s hata dağılımı" % per, chart),
                                                     card("%s yavaş sorgu, kilit ve bağlantı" % per, chart2)) +
                  "<div class='grid2' style='margin-top:16px'>%s%s</div>" % (
@@ -1631,24 +1916,16 @@ def build_html(A, files, top):
     rec_html = ("<div class='kpis'>%s%s%s</div>" % (kpi("Kritik", rc["KRİTİK"], status(rc["KRİTİK"])),
                                                     kpi("Uyarı", rc["UYARI"], "org" if rc["UYARI"] else "grn"),
                                                     kpi("Öneri", rc["ÖNERİ"], "blu")) +
-                ("".join(rec_card(*r) for r in recs) if recs else
+                ("<div id='a-recs'></div>" + "".join(render_rec(r) for r in recs) if recs else
                  "<div class='note' style='border-color:var(--grn)'>Loglarda aksiyon gerektiren bir bulgu yok.</div>") +
                 "<p class='mut'>Öneriler log kanıtına dayanan başlangıç noktalarıdır; production'da uygulamadan önce test ortamında doğrulayın.</p>")
     sections.append(("Ne Yapmalı? (%d aksiyon)" % len(recs), rec_html))
 
     ev_rows = [[esc(ts.strftime("%Y-%m-%d %H:%M:%S")), "<span class='tag t-%s'>%s</span>" % (c, esc(l)), code(m, 300)]
                for ts, l, c, m in A["events"][-200:]]
-    sections.append(("Kritik Olaylar", table(["Zaman", "Olay", "Mesaj"], ev_rows)))
+    sections.append(("Kritik Olaylar", "<div id='a-crit'></div>" + table(["Zaman", "Olay", "Mesaj"], ev_rows)))
 
-    slow = sorted(A["slow"].items(), key=lambda kv: -kv[1]["total"])[:top]
-    slow_total = sum(s["total"] for s in A["slow"].values()) or 1
-    rows = [[str(i + 1), str(s["n"]), esc(fmt_ms(s["total"])),
-             databar(100 * s["total"] / slow_total, share_color(100 * s["total"] / slow_total)),
-             esc(fmt_ms(s["total"] / s["n"])), esc(fmt_ms(s["max"])),
-             esc(", ".join(sorted(s["dbs"]))[:80] or "-"), code(fp)] for i, (fp, s) in enumerate(slow)]
-    hint = "" if A["slow"] else "<p class='mut'>Yavaş sorgu satırı yok. log_min_duration_statement açık mı?</p>"
-    sections.append(("Yavaş Sorgular (toplam süreye göre)", hint + table(
-        ["#", "Adet", "Toplam", "Pay", "Ortalama", "En uzun", "Veritabanı", "Sorgu kalıbı"], rows)))
+    sections.append(("Yavaş Sorgular (toplam süreye göre)", slow_section(A, top)))
 
     sections.append(("Sorgu Planları", plan_section(A, top)))
 
@@ -1660,8 +1937,8 @@ def build_html(A, files, top):
              esc(", ".join("%s (%d)" % kv for kv in v["users"].most_common(3)) or "-"),
              code(msg, 300) + (("<div class='mut'>Örnek sorgu:</div>" + code(v["stmt"], 300)) if v["stmt"] else "")]
             for (lvl, msg), v in er]
-    sections.append(("Hata Kalıpları", table(["Seviye", "Adet", "İlk", "Son", "Kullanıcı@DB", "Mesaj"], rows)))
-    sections.append(("Kullanıcı Bazında Hatalar", user_error_section(A, keys, daily, top)))
+    sections.append(("Hata Kalıpları", "<div id='a-err'></div>" + table(["Seviye", "Adet", "İlk", "Son", "Kullanıcı@DB", "Mesaj"], rows)))
+    sections.append(("Kullanıcı Bazında Hatalar", "<div id='a-uerr'></div>" + user_error_section(A, keys, daily, top)))
 
     rows = [[esc(mode), str(v[0]), esc(fmt_ms(v[2] / v[0])), esc(fmt_ms(v[1]))]
             for mode, v in sorted(A["locks"].items(), key=lambda kv: -kv[1][0])]
@@ -1673,7 +1950,7 @@ def build_html(A, files, top):
                 "".join(code(b, 200) + "<div class='mut'>%d kez</div>" % n for b, n in q["blockers"].most_common(2)) or "<span class='mut'>-</span>"]
                for fp, q in sorted(A["lockq"].items(), key=lambda kv: -kv[1]["n"])[:top]]
     sections.append(("Kilitler ve Deadlock'lar",
-                     "<h3>En çok bekleyen sorgular ve onları bloklayanlar</h3>" +
+                     "<div id='a-lock'></div><h3>En çok bekleyen sorgular ve onları bloklayanlar</h3>" +
                      table(["Bekleme", "Kilit / hedef", "Bekleyen sorgu", "Bloklayan (son bilinen sorgusu)"], lq_rows) +
                      "<p class='mut'>Hedef 'transaction' = satır kilidi (aynı satırı güncelleyen oturumlar); 'relation' = tablo kilidi (DDL, LOCK TABLE). "
                      "Bloklayan sorgu, kilidi tutan sürecin logdaki son sorgusudur; tam doğruluk için log_min_duration_statement değerini düşürün.</p>"
@@ -1728,7 +2005,7 @@ def build_html(A, files, top):
                      (sync_html or "<p class='mut'>Checkpoint sync bilgisi yok (log_checkpoints).</p>") +
                      "<p class='mut'>Tek dosya fsync'i saniyeler sürüyorsa disk/RAID önbelleği yetişmiyor veya Linux kirli sayfa birikimi "
                      "(vm.dirty_*) çok büyük.</p>"))
-    sections.append(("Checkpoint ve Vacuum Sağlığı", "<h3>Checkpoint</h3>" + ck_html +
+    sections.append(("Checkpoint ve Vacuum Sağlığı", "<div id='a-ckpt'></div><h3>Checkpoint</h3>" + ck_html +
                      "<h3>Autovacuum (tablo bazında)</h3>" + table(
                          ["Tablo", "Durum", "Vacuum / Analyze", "Toplam süre", "Silinen ölü satır",
                           "Silinemeyen (en çok)", "XID yaşı (en çok)"], av_rows) +
@@ -1740,10 +2017,11 @@ def build_html(A, files, top):
     for role, sizes in sorted(A["temp_role"].items(), key=lambda kv: -sum(kv[1]))[:top]:
         p90, mb = suggest_work_mem(sizes)
         role_rows.append([esc(role), str(len(sizes)), esc(fmt_size(sum(sizes))), esc(fmt_size(p90)),
-                          "<code>ALTER ROLE \"%s\" SET work_mem = '%dMB';</code>" % (esc(role), mb) if len(sizes) >= 10
+                          ("<code>ALTER ROLE \"%s\" SET work_mem = '%dMB';</code>" % (esc(role), mb) if role != UNKNOWN else
+                           "<span class='mut'>rol logdan okunamadı (--prefix)</span>") if len(sizes) >= 10
                           else "<span class='mut'>yeterli örnek yok</span>"])
     sections.append(("Temp Dosyalar ve work_mem",
-                     "<h3>Rol bazında öneri</h3>" + table(["Rol", "Temp dosya", "Toplam", "%90'ı ≤", "Önerilen ayar"], role_rows) +
+                     "<div id='a-temp'></div><h3>Rol bazında öneri</h3>" + table(["Rol", "Temp dosya", "Toplam", "%90'ı ≤", "Önerilen ayar"], role_rows) +
                      "<h3>Temp dosya üreten sorgular</h3>" + table(
                          ["Adet", "Toplam boyut", "En büyük", "Sorgu kalıbı"],
                          [[str(v[0]), esc(fmt_size(v[1])), esc(fmt_size(v[2])), code(fp)] for fp, v in tp]) +
@@ -1766,7 +2044,7 @@ def build_html(A, files, top):
     bf_rows = [[esc(h), esc(start.strftime("%Y-%m-%d %H:%M")), "<span class='tag t-red'>%d / 5 dk</span>" % n, str(total), esc(", ".join(users))]
                for h, (start, n, users, total) in sorted(brute_force(A).items(), key=lambda kv: -kv[1][1])]
     sections.append(("Güvenlik ve Bağlantılar",
-                     ("<h3>Kaba kuvvet (brute-force) şüphesi</h3>" +
+                     "<div id='a-sec'></div>" + ("<h3>Kaba kuvvet (brute-force) şüphesi</h3>" +
                       table(["Kaynak host", "En yoğun an", "Yoğunluk", "Toplam deneme", "Denenen kullanıcılar"], bf_rows)
                       if bf_rows else "") +
                      "<h3>Başarısız oturum açma</h3>" + table(["Tür", "Kullanıcı", "Veritabanı", "Kaynak host", "Adet"], af) +
@@ -1780,59 +2058,316 @@ def build_html(A, files, top):
     return page("PostgreSQL Log Raporu", sub, sections)
 
 
+# --------------------------------------------------------------------------- #
+# HTML yardımcıları: tam metin, tam genişlik kartlar, kopyala ve hızlı geçiş butonları
+# --------------------------------------------------------------------------- #
+EXTRA_CSS = """
+[id]{scroll-margin-top:64px}
+code.sql{max-width:none}td code.sql{min-width:min(520px,62vw)}
+.qc{border:1px solid var(--line);border-left:5px solid var(--c);border-radius:12px;padding:12px 16px;margin:14px 0;background:var(--panel)}
+.qh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:6px}
+.qh .rk{font-size:18px;font-weight:800;color:var(--c);margin-right:4px}
+.qh b.tt{font-size:15px}
+.chip{background:var(--thead);border:1px solid var(--line);border-radius:8px;padding:2px 10px;font-size:12px;color:var(--mut);white-space:nowrap}
+.chip b{font-size:13px;color:var(--fg)}
+.btns{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.btn{display:inline-block;border:1px solid var(--teal);color:var(--teal);border-radius:999px;padding:2px 12px;font-size:12px;
+font-weight:600;text-decoration:none;background:transparent;cursor:pointer;font-family:inherit;line-height:20px;white-space:nowrap}
+.btn:hover{background:var(--teal);color:#fff}
+.cpw{display:flex;justify-content:flex-end;margin:6px 0 -32px;position:relative;z-index:1;padding-right:6px}
+pre.sqlx,pre.plan,pre.actx{margin:4px 0 8px;background:var(--thead);border-left:3px solid var(--teal);border-radius:6px;padding:10px 96px 10px 12px;
+font:12.5px/1.55 Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre.plan{border-left-color:var(--blu)}pre.actx{border-left-color:var(--org)}
+pre.plan mark{background:rgba(239,68,68,.2);color:inherit;border-radius:3px;padding:0 2px}
+.dg{border-top:1px dashed var(--line);padding:10px 0 2px;margin-top:8px}.dg p{margin:4px 0 6px}
+.lbl{font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;margin-top:8px}
+.jump{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}
+.jump .btn{font-size:13px;padding:4px 14px}.jump .btn.r{border-color:var(--red);color:var(--red)}.jump .btn.r:hover{background:var(--red);color:#fff}
+.totop{position:fixed;right:22px;bottom:22px;z-index:6;background:var(--teal);color:#fff;border-radius:999px;padding:9px 15px;
+text-decoration:none;font-weight:700;box-shadow:var(--shadow)}
+a.kl{text-decoration:none;color:inherit;display:block}a.kl:hover .kpi{outline:2px solid var(--c)}
+.oneline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:560px;display:block;font:12px Consolas,Menlo,monospace}
+details>summary{font-size:13px;font-weight:600;color:var(--teal);margin:6px 0}
+"""
+EXTRA_JS = """<script>
+function cp(id,b){var t=document.getElementById(id).innerText;
+function ok(){var o=b.innerText;b.innerText='Kopyalandı';setTimeout(function(){b.innerText=o},1400)}
+if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(ok,fb)}else{fb()}
+function fb(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();
+try{document.execCommand('copy')}catch(e){}document.body.removeChild(a);ok()}}
+</script>"""
+_BLK = [0]
+UNKNOWN = "(bilinmiyor)"
+SQL_KW = re.compile(r"(?<!LEFT)(?<!RIGHT)(?<!FULL)(?<!INNER)(?<!CROSS)(?<!OUTER)(?<!UNION)\s+(?=(?:SELECT|FROM|WHERE|GROUP BY|ORDER BY|HAVING|LIMIT|OFFSET|UNION(?: ALL)?|EXCEPT|INTERSECT|"
+                    r"RETURNING|VALUES|SET|ON CONFLICT|WINDOW|(?:LEFT |RIGHT |FULL |INNER |CROSS )?(?:OUTER )?JOIN)\b)", re.I)
+SQL_ANDOR = re.compile(r"\s+(?=(?:AND|OR)\s)", re.I)
+SQL_BETWEEN = re.compile(r"(\bBETWEEN\s+\S+)\s+AND\b", re.I)
+
+
+def code(s, limit=None):
+    """Tam metin (REPORT bloğundaki kısaltan sürümün yerine; dar kolonda alt alta uzamaması için CSS genişlik verir)."""
+    s = str(s)
+    return "<code class='sql'>%s</code>" % esc(s if len(s) <= 20000 else s[:20000] + " …")
+
+
+def qid(fp):
+    return hashlib.md5(fp.encode("utf-8", "replace")).hexdigest()[:10]
+
+
+def pretty_sql(sql):
+    """Tek satırlık SQL'i okunur hale getirir (tırnak içindeki metne dokunmaz). Zaten satırlıysa olduğu gibi bırakır."""
+    sql = sql.strip()
+    if sql.count("\n") >= 2:
+        return sql
+    parts = re.split(r"('(?:[^']|'')*')", sql)
+    out = []
+    for i, p in enumerate(parts):
+        if i % 2:
+            out.append(p)
+            continue
+        p = re.sub(r"[ \t\r\n]+", " ", p)
+        p = SQL_BETWEEN.sub(lambda m: m.group(1) + " \x00AND", p)
+        p = SQL_KW.sub("\n", p)
+        p = SQL_ANDOR.sub("\n   ", p)
+        out.append(p.replace("\x00", ""))
+    return "".join(out).strip()
+
+
+def block(text, cls="sqlx", pretty=True, marks=None):
+    """Tam metin + 'Kopyala' butonu. cls: sqlx (sorgu) / plan / actx (aksiyon)."""
+    _BLK[0] += 1
+    bid = "b%d" % _BLK[0]
+    t = pretty_sql(text) if pretty else str(text).strip("\n")
+    if len(t) > 60000:
+        t = t[:60000] + "\n… (%d karakter daha)" % (len(t) - 60000)
+    body = esc(t)
+    if marks:
+        body = "\n".join(("<mark>%s</mark>" % ln) if marks.search(ln) else ln for ln in body.split("\n"))
+    return ("<div class='cpw'><button class='btn' type='button' onclick=\"cp('%s',this)\">Kopyala</button></div>"
+            "<pre class='%s' id='%s'>%s</pre>") % (bid, cls, bid, body)
+
+
+PLAN_MARK = re.compile(r"Seq Scan|Rows Removed by (?:Join )?Filter: \d{4,}|Disk: |lossy=|Heap Fetches: \d{4,}|"
+                       r"Batches: [2-9]|loops=\d{3,}|never executed")
+
+
+def btns(links):
+    return "<span class='btns'>%s</span>" % "".join(
+        "<a class='btn' href='%s'>%s</a>" % (esc(h), esc(l)) for l, h in links if h) if links else ""
+
+
+def chip(label, value):
+    return "<span class='chip'>%s <b>%s</b></span>" % (esc(label), esc(value))
+
+
+def role_of(counter):
+    """Counter'daki en sık bilinen kullanıcı ya da None."""
+    for u, _ in counter.most_common():
+        if u and u != UNKNOWN and u != "?":
+            return u
+    return None
+
+
+def who_text(counter, k=3):
+    items = [(u, n) for u, n in counter.most_common(k)]
+    return ", ".join("%s (%d)" % (u if u not in ("?", None) else UNKNOWN, n) for u, n in items) or UNKNOWN
+
+
+def pct_text(p):
+    return "<%0.1" if 0 < p < 0.1 else "%%%.1f" % p
+
+
+def render_rec(r):
+    sev, title, evidence, action = r[:4]
+    links = r[4] if len(r) > 4 else None
+    cls = {"KRİTİK": "red", "UYARI": "org"}.get(sev, "blu")
+    return ("<div class='rec k-%s'><div class='qh'><span class='tag t-%s'>%s</span><b class='tt'>%s</b>%s</div>"
+            "<p>%s</p>%s</div>") % (cls, cls, esc(sev), esc(title), btns(links), esc(evidence),
+                                     block(action, "actx", pretty=False) if action else "")
+
+
+def slow_section(A, top):
+    slow = sorted(A["slow"].items(), key=lambda kv: -kv[1]["total"])[:top]
+    if not slow:
+        return "<p class='mut'>Yavaş sorgu satırı yok. log_min_duration_statement açık mı?</p>"
+    tot = sum(s["total"] for s in A["slow"].values()) or 1
+    rows, cards = [], []
+    for i, (fp, s) in enumerate(slow):
+        h, pct = qid(fp), 100.0 * s["total"] / tot
+        users = ", ".join(sorted(s["users"]))[:120] or UNKNOWN
+        dbs = ", ".join(sorted(s["dbs"]))[:120] or UNKNOWN
+        rows.append(["<a class='btn' href='#sq-%s'>#%d</a>" % (h, i + 1), str(s["n"]), esc(fmt_ms(s["total"])),
+                     databar(pct, share_color(pct), pct_text(pct)), esc(fmt_ms(s["total"] / s["n"])), esc(fmt_ms(s["max"])),
+                     esc(users), esc(dbs), "<span class='oneline' title='%s'>%s</span>" % (esc(fp[:300]), esc(fp[:200]))])
+        c = "red" if s["max"] >= 60000 else ("org" if pct >= 25 else "blu")
+        links = [("Plan ve teşhis", "#pq-%s" % h) if fp in A["plans"] else ("", ""),
+                 ("Plan değişimi", "#pc-%s" % h) if fp in A.get("_changed", ()) else ("", ""),
+                 ("Listeye dön", "#a-slow")]
+        cards.append("<div class='qc k-%s' id='sq-%s'><div class='qh'><span class='rk'>#%d</span>%s%s%s%s%s%s%s%s</div>"
+                     "<div class='lbl'>En uzun süren çalıştırmanın sorgusu (tam metin)</div>%s</div>" % (
+                         c, h, i + 1, chip("Adet", s["n"]), chip("Toplam", fmt_ms(s["total"])), chip("Pay", pct_text(pct)),
+                         chip("Ortalama", fmt_ms(s["total"] / s["n"])), chip("En uzun", fmt_ms(s["max"])),
+                         chip("Kullanıcı", users), chip("DB", dbs), btns(links), block(s.get("sample") or fp)))
+    return ("<div id='a-slow'></div>" +
+            table(["#", "Adet", "Toplam", "Pay", "Ortalama", "En uzun", "Kullanıcı", "Veritabanı", "Sorgu (özet, tamamı için # butonu)"], rows) +
+            "<h3 style='margin-top:18px'>Sorguların tamamı</h3>" + "".join(cards))
+
+
+def composite_hint(a_nodes, b_nodes):
+    """Aynı tabloda iki plan farklı index seçiyorsa, iki koşulu birden karşılayan bileşik index önerisi."""
+    def idx(nodes):
+        return dict((n["rel"], n) for n in nodes if n["rel"] and n["idx"] and n["type"].startswith(("Index Scan", "Index Only Scan")))
+    A_, B_ = idx(a_nodes), idx(b_nodes)
+    for rel in A_:
+        a, b = A_[rel], B_.get(rel)
+        if not b or a["idx"] == b["idx"]:
+            continue
+        ca, cb = filter_columns(a["cond"] + " " + a["filter"], a["alias"]), filter_columns(b["cond"] + " " + b["filter"], b["alias"])
+        eq = [x for i, x in enumerate(ca["eq"] + cb["eq"]) if x not in (ca["eq"] + cb["eq"])[:i]]
+        rng = [x for x in ca["rng"] + cb["rng"] if x not in eq]
+        cols = eq[:3] + rng[:1]
+        if len(cols) >= 2:
+            return rel, a["idx"], b["idx"], index_sql(rel, cols)
+    return None
+
+
 def plan_section(A, top):
     changes = plan_changes(A)
     reg = [c for c in changes if c["regressed"]]
+    unstable = [c for c in changes if not c["regressed"] and c["switches"] >= 3]
     head = "<div class='kpis'>%s%s%s%s</div>" % (
         kpi("Planı loglanan çalıştırma", A["plan_n"], "blu"), kpi("Farklı sorgu", len(A["plans"]), "blu"),
-        kpi("Planı değişen sorgu", len(changes), "org" if changes else "grn"), kpi("Gerileme", len(reg), status(reg)))
+        kpi("Planı değişen sorgu", len(changes), "org" if unstable else "blu"), kpi("Gerileme", len(reg), status(reg)))
     if not A["plan_n"]:
         return head + ("<div class='note'>Logda auto_explain planı yok. Plan değişimini ve index ihtiyacını görmek için "
                        "auto_explain'i açın (bkz. 'Ne Yapmalı?'). Aşağıda yine de süresi zamanla sıçrayan sorgular var.</div>" +
                        sudden_table(A, top))
-    out = [head, "<h3>Plan değişimleri (aynı sorgu, farklı plan)</h3>"]
+    out = [head, "<h3 id='a-pc'>Plan değişimleri (aynı sorgu, farklı plan)</h3>"]
     if not changes:
         out.append("<div class='note' style='border-color:var(--grn)'>Loglanan sorguların hiçbirinde plan değişmemiş.</div>")
     for c in changes[:top]:
-        b_id, l_id = c["best"][1]["id"], c["latest"][1]["id"]
+        fp, P = c["fp"], c["P"]
+        h = qid(fp)
+        best = c["best"][1]
+        other = c["latest"][1] if c["latest"][0] != c["best"][0] else max(
+            (v for s, v in c["variants"] if s != c["best"][0]), key=lambda v: v["total"] / v["n"])
+        avg = lambda v: v["total"] / v["n"]
+        ratio = avg(other) / max(avg(best), 0.001)
         if c["regressed"]:
-            tag, cls = "GERİLEME ×%.0f" % c["ratio"], "red"
+            tag, cls = "GERİLEME ×%.1f" % c["ratio"], "red"
         elif c["switches"] >= 3:
             tag, cls = "KARARSIZ (%d geçiş)" % c["switches"], "org"
         else:
-            tag, cls = "PLAN DEĞİŞTİ", "blu"
+            tag, cls = "PLAN DEĞİŞTİ ×%.1f" % ratio, "blu"
         rows = []
         for sig, v in c["variants"]:
-            mark = (" <span class='tag t-grn'>en hızlı</span>" if v["id"] == b_id else "") + \
-                   (" <span class='tag t-%s'>şu anki</span>" % ("red" if c["regressed"] else "blu") if v["id"] == l_id else "")
+            mark = ""
+            if v is best:
+                mark += " <span class='tag t-grn'>en hızlı</span>"
+            if v is other:
+                mark += " <span class='tag t-%s'>karşılaştırılan</span>" % ("red" if c["regressed"] else "org")
+            if v is c["latest"][1]:
+                mark += " <span class='tag t-blu'>son görülen</span>"
             rows.append(["#%d%s" % (v["id"], mark), esc(v["first"].strftime("%m-%d %H:%M")), esc(v["last"].strftime("%m-%d %H:%M")),
-                         str(v["n"]), esc(fmt_ms(v["total"] / v["n"])), esc(fmt_ms(v["max"])), code(plan_shape(v["nodes"]), 300),
-                         esc(", ".join("%s (%d)" % kv for kv in v["users"].most_common(3)))])
-        diffs, steps = revert_steps(c) if c["best"][0] != c["latest"][0] else ([], "")
-        body = ("<div class='rec k-%s'><div><span class='tag t-%s'>%s</span><b>%s</b></div>" % (cls, cls, tag, esc(c["fp"][:180])) +
-                table(["Plan", "İlk", "Son", "Adet", "Ortalama", "En uzun", "Plan özeti", "Kullanıcılar"], rows) +
-                (("<p><b>Ne değişti:</b></p><pre>%s</pre>" % esc("\n".join(diffs))) if diffs else "") +
-                (("<p><b>Eski (hızlı) plana dönüş adımları:</b></p><pre>%s</pre>" % esc(steps)) if c["regressed"] else "") +
-                "<details><summary>En hızlı plan #%d</summary><pre>%s</pre></details>" % (b_id, esc(plan_text(c["best"][1]["nodes"]))) +
-                "<details><summary>Şu anki plan #%d</summary><pre>%s</pre></details></div>" % (l_id, esc(plan_text(c["latest"][1]["nodes"]))))
-        out.append(body)
-    out.append("<h3>Yavaş planların teşhisi (toplam süreye göre)</h3>")
-    rows = []
+                         str(v["n"]), esc(fmt_ms(avg(v))), esc(fmt_ms(v["max"])), esc(who_text(v["users"])),
+                         code(plan_shape(v["nodes"], 12))])
+        diffs, lost = plan_diff(best["nodes"], other["nodes"])
+        if c["regressed"]:
+            _, steps = revert_steps(c)
+            verdict = ("<p><b>Yorum:</b> Sorgu ×%.1f yavaşladı ve şu an yavaş planla çalışıyor: bu bir plan gerilemesi. "
+                       "Aşağıdaki adımları sırayla uygulayın.</p>" % c["ratio"])
+        else:
+            steps = ""
+            verdict = ("<p><b>Yorum:</b> İki plan arasında ×%.1f fark var ve sorgu iki plan arasında %d kez geçiş yapmış. %s</p>" % (
+                ratio, c["switches"],
+                "Eşik ×2'nin altında olduğu için gerileme sayılmadı: aynı sorgu farklı parametre değerleriyle (çok/az satır dönen "
+                "müşteri, tarih aralığı) çalıştığında planlayıcının farklı plan seçmesi normaldir. İki plan da yavaşsa sorun plan "
+                "seçimi değil sorgunun kendisidir: aşağıdaki teşhise bakın." if ratio < 2 else
+                "Yavaş plan son görülen plan değil, ama ara ara seçiliyor: parametreye göre değişen seçicilik veya generic plan. "
+                "plan_cache_mode = force_custom_plan ve sütun istatistiklerini kontrol edin."))
+        ch = composite_hint(best["nodes"], other["nodes"])
+        if ch:
+            verdict += ("<p><b>Kök neden:</b> %s tablosunda planlayıcı iki index arasında kararsız: %s (hızlı) ve %s (yavaş). "
+                        "İki koşulun seçiciliği ona yakın görünüyor, bu yüzden bazen yanlış olanı seçiyor. İki koşulu birden "
+                        "karşılayan bileşik index ikisinden de hızlıdır ve kararsızlığı bitirir:</p>" % (esc(ch[0]), esc(ch[1]), esc(ch[2])) +
+                        block(ch[3] + "\n-- Sonra eski iki index'in kullanımına bakın (idx_scan = 0 olan silinebilir):\n"
+                              "SELECT indexrelname, idx_scan FROM pg_stat_user_indexes WHERE relname = '%s';" % ch[0].split(".")[-1],
+                              "actx", pretty=False))
+        out.append(
+            "<div class='qc k-%s' id='pc-%s'><div class='qh'><span class='tag t-%s'>%s</span>%s%s%s</div>" % (
+                cls, h, cls, tag, chip("Plan sayısı", len(c["variants"])), chip("Geçiş", c["switches"]),
+                btns([("Teşhis", "#pq-%s" % h), ("Yavaş sorgu kaydı", "#sq-%s" % h) if fp in A["slow"] else ("", ""),
+                      ("Plan bölümü başı", "#a-pc")])) +
+            "<div class='lbl'>Sorgu</div>" + block(P["query"] or fp) +
+            table(["Plan", "İlk", "Son", "Adet", "Ortalama", "En uzun", "Kullanıcılar", "Plan özeti"], rows) +
+            verdict +
+            (("<div class='lbl'>En hızlı #%d ile #%d arasındaki fark</div>" % (best["id"], other["id"])) +
+             block("\n".join(diffs + (["Hızlı planda olup yavaşta olmayan index: " + ", ".join(lost)] if lost else [])),
+                   "actx", pretty=False) if diffs or lost else "") +
+            (("<div class='lbl'>Eski (hızlı) plana dönüş adımları</div>" + block(steps, "actx", pretty=False)) if steps else "") +
+            "<details><summary>En hızlı plan #%d (%s ortalama) — tam plan</summary>%s</details>" % (
+                best["id"], fmt_ms(avg(best)), block(best.get("raw") or plan_text(best["nodes"]), "plan", False, PLAN_MARK)) +
+            "<details><summary>Karşılaştırılan plan #%d (%s ortalama) — tam plan</summary>%s</details></div>" % (
+                other["id"], fmt_ms(avg(other)), block(other.get("raw") or plan_text(other["nodes"]), "plan", False, PLAN_MARK)))
+
+    out.append("<h3 id='a-pq'>Yavaş planların teşhisi (toplam süreye göre)</h3>"
+               "<p class='mut'>Her sorgu için en uzun süren çalıştırmanın planı incelenir. Kırmızı işaretli plan satırları "
+               "sorunun kaynağıdır (Seq Scan, çok satır elenen filtre, diske taşma, binlerce döngü).</p>")
     ranked = sorted(A["plans"].items(), key=lambda kv: -sum(v["total"] for v in kv[1]["variants"].values()))
-    for fp, P in ranked[:top]:
+    for i, (fp, P) in enumerate(ranked[:top]):
+        h = qid(fp)
         worst = max(P["variants"].values(), key=lambda v: v["max"])
-        dg = diagnose_plan(worst["nodes"], P["query"], next(iter(worst["users"]), None), worst["max"])
-        tags = "".join("<span class='tag t-%s'>%s</span>" % ({"KRİTİK": "red", "UYARI": "org"}.get(d[0], "blu"), esc(d[1])) for d in dg) \
-            or "<span class='tag t-grn'>belirgin sorun yok</span>"
-        fix = "".join("<pre>%s</pre>" % esc(d[3]) for d in dg[:2])
-        rows.append([code(fp, 260), esc(fmt_ms(worst["max"])), str(sum(v["n"] for v in P["variants"].values())),
-                     code(plan_shape(worst["nodes"]), 200), tags + "".join("<div class='mut'>%s</div>" % esc(d[2]) for d in dg[:2]), fix])
-    out.append(table(["Sorgu", "En uzun", "Adet", "Plan özeti", "Teşhis", "Önerilen aksiyon"], rows))
+        n_all = sum(v["n"] for v in P["variants"].values())
+        t_all = sum(v["total"] for v in P["variants"].values())
+        dg = diagnose_plan(worst["nodes"], P["query"], role_of(P["users"]), worst["max"])
+        sev = "red" if any(d[0] == "KRİTİK" for d in dg) else ("org" if any(d[0] == "UYARI" for d in dg) else "blu")
+        tags = "".join("<span class='tag t-%s'>%s</span>" % ({"KRİTİK": "red", "UYARI": "org"}.get(d[0], "blu"), esc(d[1]))
+                       for d in dg) or "<span class='tag t-grn'>planda belirgin sorun yok</span>"
+        body = "".join("<div class='dg'><span class='tag t-%s'>%s</span><b>%s</b><p>%s</p>%s</div>" % (
+            {"KRİTİK": "red", "UYARI": "org"}.get(d[0], "blu"), esc(d[0]), esc(d[1]), esc(d[2]),
+            block(d[3], "actx", pretty=False)) for d in dg)
+        if not dg:
+            body = ("<div class='dg'><p>Planda index eksikliği, tahmin hatası veya diske taşma görünmüyor. Süre büyük olasılıkla "
+                    "dönen/işlenen satır sayısının kendisinden (büyük rapor sorgusu) ya da I/O beklemesinden kaynaklanıyor; "
+                    "'Sistem (Linux) Sinyalleri' bölümünde o dakikalara bakın.</p></div>")
+        out.append(
+            "<div class='qc k-%s' id='pq-%s'><div class='qh'><span class='rk'>#%d</span>%s%s%s%s%s%s%s</div>" % (
+                sev, h, i + 1, chip("En uzun", fmt_ms(worst["max"])), chip("Adet", n_all), chip("Ortalama", fmt_ms(t_all / n_all)),
+                chip("Toplam", fmt_ms(t_all)), chip("Kullanıcı", who_text(P["users"])), chip("DB", who_text(P["dbs"], 2)),
+                btns([("Yavaş sorgu kaydı", "#sq-%s" % h) if fp in A["slow"] else ("", ""),
+                      ("Plan değişimi", "#pc-%s" % h) if len(P["variants"]) > 1 else ("", ""),
+                      ("Önerilere dön", "#a-recs")])) +
+            "<div>%s</div>" % tags +
+            "<div class='lbl'>Sorgu (tam metin)</div>" + block(worst.get("sample") or P["query"] or fp) +
+            body +
+            "<details%s><summary>En uzun çalıştırmanın tam planı (%s)</summary>%s</details></div>" % (
+                " open" if i < 3 else "", fmt_ms(worst["max"]),
+                block(worst.get("raw") or plan_text(worst["nodes"]), "plan", False, PLAN_MARK)))
     out.append("<p class='mut'>Öneriler planın kendisinden çıkarılır (gerçek satır sayıları, elenen satırlar, diske taşma). "
                "Index'i önce test ortamında oluşturup aynı sorguyu EXPLAIN (ANALYZE, BUFFERS) ile doğrulayın; production'da "
                "CREATE INDEX CONCURRENTLY kullanın.</p>")
     out.append("<h3>Zamanla yavaşlayan sorgular</h3>" + sudden_table(A, top))
     return "".join(out)
+
+
+def jump_bar(A, recs):
+    rc = collections.Counter(r[0] for r in recs)
+    top = max(A["slow"].items(), key=lambda kv: kv[1]["total"])[0] if A["slow"] else None
+    items = [("Ne yapmalı? (%d kritik, %d uyarı)" % (rc["KRİTİK"], rc["UYARI"]), "#a-recs", rc["KRİTİK"] > 0)]
+    if top:
+        items.append(("En pahalı sorgu", "#sq-%s" % qid(top), False))
+    if A.get("_changed"):
+        items.append(("Plan değişimleri (%d)" % len(A["_changed"]), "#a-pc", False))
+    if A["plans"]:
+        items.append(("Plan teşhisleri (%d sorgu)" % len(A["plans"]), "#a-pq", False))
+    if A["uerr"]:
+        items.append(("Hata alan kullanıcılar (%d)" % len(A["uerr"]), "#a-uerr", False))
+    if A["events"]:
+        items.append(("Kritik olaylar (%d)" % len(A["events"]), "#a-crit", any(e[2] == "red" for e in A["events"])))
+    if A["locks"] or A["deadlocks"]:
+        items.append(("Kilitler", "#a-lock", bool(A["deadlocks"])))
+    return "<div class='jump'>%s</div>" % "".join(
+        "<a class='btn%s' href='%s'>%s</a>" % (" r" if red else "", esc(h), esc(l)) for l, h, red in items)
 
 
 def sudden_table(A, top):
@@ -1884,12 +2419,14 @@ def main():
     ap.add_argument("--since", help="başlangıç, örn. '2026-11-30 08:00'")
     ap.add_argument("--until", help="bitiş")
     ap.add_argument("--top", type=int, default=25, help="tablolardaki satır sayısı")
+    ap.add_argument("--prefix", help="postgresql.conf'taki log_line_prefix (kullanıcı/DB okunamıyorsa), "
+                                     "örn. --prefix \"$(psql -Atc 'show log_line_prefix')\"")
     ap.add_argument("--version", action="version", version=VERSION)
     a = ap.parse_args()
 
     since, until = parse_cli_date(a.since), parse_cli_date(a.until)
     try:
-        A = analyze(iter_entries(a.files), since, until)
+        A = analyze(iter_entries(a.files, a.prefix), since, until)
     except (IOError, OSError) as e:
         sys.exit("HATA: %s" % e)
     with open(a.output, "w", encoding="utf-8") as f:
@@ -1897,6 +2434,10 @@ def main():
     lv = A["levels"]
     print("Rapor yazıldı: %s  (%d olay, ERROR %d, FATAL %d, PANIC %d, yavaş sorgu %d)" % (
         a.output, A["lines"], lv["ERROR"], lv["FATAL"], lv["PANIC"], sum(s["n"] for s in A["slow"].values())))
+    pp = parse_problem(A)
+    if pp:
+        print("UYARI: kullanıcı/veritabanı okunamadı. %s\n  Çözüm: --prefix \"$(psql -Atc 'show log_line_prefix')\"" % pp,
+              file=sys.stderr)
 
 
 if __name__ == "__main__":
