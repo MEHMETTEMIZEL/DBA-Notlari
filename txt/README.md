@@ -9,6 +9,7 @@ Bazı kurumsal bilgisayarlar GitHub'da `.py` dosyalarını göstermiyor. Bu klas
 | [mysql_config_advisor.py.txt](mysql_config_advisor.py.txt) | `mysql/advisor/` | MySQL konfig skoru ve öneriler |
 | [mysql_slowlog_report.py.txt](mysql_slowlog_report.py.txt) | `mysql/logs/` | MySQL slow log → HTML rapor |
 | [cb_config_advisor.py.txt](cb_config_advisor.py.txt) | `couchbase/advisor/` | Couchbase konfig skoru ve öneriler |
+| [pyfmt.py.txt](pyfmt.py.txt) | `tools/` | Yapıştırınca bozulan Python kodunu düzeltir ve sözdizimini kontrol eder |
 
 ## Sunucuya taşıma
 
@@ -27,4 +28,11 @@ Bazı kurumsal bilgisayarlar GitHub'da `.py` dosyalarını göstermiyor. Bu klas
 Yapıştırma sonrası dosyanın eksiksiz geldiğini kontrol etmek için son satır `main()` olmalı:
 ```bash
 tail -2 pg_log_report.py
+```
+
+Yapıştırırken akıllı tırnak, kırılmaz boşluk veya TAB yüzünden `SyntaxError` alırsan `pyfmt.py` ile düzelt.
+pyfmt'nin kendisi saf ASCII olduğu için onu yapıştırmak güvenlidir:
+```bash
+python3 pyfmt.py pg_log_report.py           # yerinde düzeltir, .bak yedeği bırakır
+python3 pyfmt.py pg_log_report.py --check   # sadece kontrol eder
 ```

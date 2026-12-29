@@ -17,6 +17,7 @@ SCRIPTS = [
     "mysql/advisor/mysql_config_advisor.py",
     "mysql/logs/mysql_slowlog_report.py",
     "couchbase/advisor/cb_config_advisor.py",
+    "tools/pyfmt.py",
 ]
 OUT = "txt"
 
